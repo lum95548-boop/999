@@ -1,4 +1,4 @@
-name: 编译独立原生安卓 APK（考研拾错）
+name: 编译独立原生安卓 APK（奶蛙考研）
 
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: '20'
 
-      - name: 安装 Java 17
+      - name: 安装 Java 17 (Android Gradle 必需)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
@@ -36,13 +36,18 @@ jobs:
           fi
           npx cap sync android
 
-      - name: 注入高清应用图标与相机/通知权限
+      - name: 注入奶蛙高清图标与相机/通知权限
         run: |
           python3 - << 'EOF'
           import shutil, pathlib
 
           res_dir = pathlib.Path("android/app/src/main/res")
           icon_src = pathlib.Path("www/icons/icon-512.png")
+
+          anydpi = res_dir / "mipmap-anydpi-v26"
+          if anydpi.exists():
+              shutil.rmtree(anydpi)
+
           for mip in ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"]:
               d = res_dir / mip
               if d.exists():
@@ -72,11 +77,11 @@ jobs:
       - name: 重命名 APK 安装包
         run: |
           mkdir -p release_output
-          cp android/app/build/outputs/apk/debug/app-debug.apk "release_output/考研拾错-独立原生版.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release_output/奶蛙考研-安卓安装包.apk"
 
       - name: 上传可下载的 APK 构建产物
         uses: actions/upload-artifact@v4
         with:
-          name: kaoyan-shicuo-android-apk
-          path: kaoyan-shicuo-app/release_output/考研拾错-独立原生版.apk
+          name: naiwa-kaoyan-android-apk
+          path: kaoyan-shicuo-app/release_output/奶蛙考研-安卓安装包.apk
           retention-days: 30
