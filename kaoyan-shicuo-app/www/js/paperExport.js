@@ -8,7 +8,7 @@ function esc(str = '') {
     .replace(/"/g, '&quot;');
 }
 
-export function openPrintablePaperModal(mistakes, title = '考研拾错 · 专项重刷卷') {
+export function openPrintablePaperModal(mistakes, title = '奶蛙考研 · 专项重刷卷') {
   if (!mistakes || mistakes.length === 0) return;
 
   const today = new Date();
@@ -64,7 +64,7 @@ function buildPaperHtml(mistakes, title, dateStr) {
   <style>
     body { font-family: "PingFang SC", "Microsoft YaHei", sans-serif; color: #111827; margin: 0; padding: 24px; background: #F3F4F6; }
     .toolbar { max-width: 800px; margin: 0 auto 16px; display: flex; justify-content: space-between; align-items: center; }
-    .btn { padding: 9px 18px; border-radius: 8px; border: none; background: #4F46E5; color: #fff; font-weight: 600; cursor: pointer; font-size: 14px; }
+    .btn { padding: 9px 18px; border-radius: 8px; border: none; background: #EA8C00; color: #fff; font-weight: 600; cursor: pointer; font-size: 14px; }
     .paper { max-width: 800px; margin: 0 auto; background: #fff; padding: 36px 42px; box-shadow: 0 4px 18px rgba(0,0,0,0.08); }
     .paper-header { text-align: center; border-bottom: 2px solid #111827; padding-bottom: 14px; margin-bottom: 24px; }
     .paper-header h1 { margin: 0 0 6px; font-size: 22px; }

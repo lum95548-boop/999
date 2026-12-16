@@ -1,7 +1,7 @@
 {
-  "name": "kaoyan-shicuo-app",
-  "version": "1.0.0",
-  "description": "考研拾错 · 专为考研打造的独立原生错题重刷 App",
+  "name": "naiwa-kaoyan-app",
+  "version": "1.1.0",
+  "description": "奶蛙考研 · 简洁治愈的考研错题重刷独立原生 App",
   "private": true,
   "scripts": {
     "cap:init-android": "npx cap add android",

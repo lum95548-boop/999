@@ -18,12 +18,12 @@ import { openPrintablePaperModal } from './paperExport.js';
 import { isNativeApp, syncDailyReminder, syncNativeStatusBar } from './nativeBridge.js';
 
 const PUSH_MODES = [
-  { id: 'smart', label: '智能遗忘曲线', icon: 'sparkles', desc: '按艾宾浩斯遗忘曲线与真题权重智能排序' },
-  { id: 'realExam', label: '历年真题', icon: 'award', desc: '专刷历年考研真题错题，死磕命题规律' },
-  { id: 'weak', label: '顽固攻坚', icon: 'target', desc: '专攻反复出错、掌握度最低的薄弱题' },
-  { id: 'timed', label: '限时抽考', icon: 'timer', desc: '开启每题 3 分钟考场倒计时，训练实战节奏' },
-  { id: 'starred', label: '压轴收藏', icon: 'star', desc: '专刷手动标星的经典好题与压轴题' },
-  { id: 'random', label: '随机手感', icon: 'shuffle', desc: '打乱顺序随机抽查，检验真实掌握度' }
+  { id: 'smart', label: '智能推荐', icon: 'sparkles', desc: '按遗忘曲线与真题权重智能排序' },
+  { id: 'realExam', label: '历年真题', icon: 'award', desc: '专刷历年考研真题错题' },
+  { id: 'weak', label: '顽固攻坚', icon: 'target', desc: '专攻反复出错的薄弱题' },
+  { id: 'timed', label: '限时抽考', icon: 'timer', desc: '每题 3 分钟考场倒计时实战' },
+  { id: 'starred', label: '压轴收藏', icon: 'star', desc: '只刷手动标星的重点题' },
+  { id: 'random', label: '随机抽查', icon: 'shuffle', desc: '打乱顺序检验真实掌握度' }
 ];
 
 const state = {
@@ -32,10 +32,8 @@ const state = {
   reviews: [],
   settings: null,
   pushMode: 'smart',
-  pushSubject: 'all',
   libSearch: '',
   libSubject: 'all',
-  libSource: 'all',
   libStatus: 'all',
   session: null,
   reviewTimerId: null
@@ -113,58 +111,50 @@ function renderCurrentView() {
   hydrateStaticIcons(container);
 }
 
-/* ==================== 1. 考研备考大厅 ==================== */
+/* ==================== 1. 极简清爽首页 ==================== */
 function renderTodayView(container) {
   const todayKey = getDateKey();
   const todayReviewed = state.reviews.filter((r) => r.dateKey === todayKey).length;
   const dailyGoal = state.settings.dailyLimit || 15;
   const streak = calculateStreak(state.reviews);
-  const dueCount = getDueCount(state.mistakes);
-  const masteredCount = state.mistakes.filter((m) => m.status === 'mastered').length;
   const daysLeft = getDaysUntilExam(state.settings.examDate);
 
   const queue = buildReviewQueue(state.mistakes, {
     mode: state.pushMode,
-    subject: state.pushSubject,
+    subject: 'all',
     limit: dailyGoal
   });
 
   const currentModeObj = PUSH_MODES.find((m) => m.id === state.pushMode) || PUSH_MODES[0];
   const progressPct = Math.min(100, Math.round((todayReviewed / Math.max(1, dailyGoal)) * 100));
-  const ringCircumference = 2 * Math.PI * 34;
+  const ringCircumference = 2 * Math.PI * 30;
   const ringOffset = ringCircumference * (1 - progressPct / 100);
 
-  const usedSubjects = ['all', ...new Set(state.mistakes.map((m) => m.subject))];
-
   container.innerHTML = `
-    <!-- 考研倒计时看板 -->
-    <div class="countdown-banner">
-      <div class="countdown-left">
-        <div class="countdown-days-box">
-          <div class="countdown-days-num">${daysLeft}</div>
-          <div class="countdown-days-label">距考研天数</div>
-        </div>
+    <!-- 顶部极简栏 -->
+    <div class="home-topbar">
+      <div class="home-brand-row">
+        <img src="./icons/icon-192.png" alt="奶蛙考研" class="home-mini-logo" />
         <div>
-          <div class="countdown-school">${esc(state.settings.targetSchool)}</div>
-          <div class="countdown-meta">
-            <span class="tag tag-primary">${esc(state.settings.studyStage || '强化期')}</span>
-            <span>初试：${esc(state.settings.examDate)}</span>
+          <div class="home-title">奶蛙考研</div>
+          <div class="home-countdown-sub" id="goTargetSettings">
+            距考研 <strong>${daysLeft}</strong> 天 · ${esc(state.settings.studyStage || '强化期')}
           </div>
         </div>
       </div>
-      <div style="display:flex;align-items:center;gap:8px;">
-        <button class="btn btn-secondary" id="openPomodoroBtn" style="padding:7px 12px;font-size:12px;">
-          <span class="icon-slot" data-icon="timer" style="width:15px;height:15px;"></span>
-          <span>番茄钟</span>
+      <div class="home-top-actions">
+        <button class="pill-btn" id="openPomodoroBtn" title="番茄专注钟">
+          <span class="icon-slot" data-icon="timer" style="width:14px;height:14px;"></span>
+          <span>专注</span>
         </button>
-        <div class="streak-pill" title="连续打卡天数">
-          <span class="icon-slot" data-icon="flame" style="width:15px;height:15px;"></span>
-          <span>${streak} 天</span>
+        <div class="pill-btn amber" title="连续打卡天数">
+          <span class="icon-slot" data-icon="flame" style="width:14px;height:14px;"></span>
+          <span>${streak}天</span>
         </div>
       </div>
     </div>
 
-    <!-- 今日智能推送英雄卡 -->
+    <!-- 核心行动主卡 -->
     <section class="hero-card">
       <div class="hero-top">
         <div>
@@ -173,21 +163,21 @@ function renderTodayView(container) {
             <span>${currentModeObj.label}</span>
           </div>
           <h2 class="hero-title">
-            ${queue.length > 0 ? `本轮推送 ${queue.length} 道考研错题` : '当前情境已全部攻克 🎉'}
+            ${queue.length > 0 ? `今日待重刷 ${queue.length} 题` : '今日任务已全部清空 🎉'}
           </h2>
           <p class="hero-desc">${currentModeObj.desc}</p>
         </div>
         <div class="progress-ring-wrap">
-          <svg viewBox="0 0 84 84">
-            <circle cx="42" cy="42" r="34" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="7"/>
-            <circle cx="42" cy="42" r="34" fill="none" stroke="#FFFFFF" stroke-width="7"
+          <svg viewBox="0 0 76 76">
+            <circle cx="38" cy="38" r="30" fill="none" stroke="rgba(245,158,11,0.16)" stroke-width="6.5"/>
+            <circle cx="38" cy="38" r="30" fill="none" stroke="#EA8C00" stroke-width="6.5"
               stroke-linecap="round"
               stroke-dasharray="${ringCircumference.toFixed(1)}"
               stroke-dashoffset="${ringOffset.toFixed(1)}"/>
           </svg>
           <div class="progress-ring-text">
             <span>${todayReviewed}/${dailyGoal}</span>
-            <small>今日已刷</small>
+            <small>今日进度</small>
           </div>
         </div>
       </div>
@@ -197,40 +187,18 @@ function renderTodayView(container) {
           <span class="icon-slot" data-icon="play"></span>
           <span>${state.pushMode === 'timed' ? '开始限时抽考' : '开始今日重刷'}</span>
         </button>
-        <button class="btn-hero-ghost" id="heroCaptureBtn">
-          <span class="icon-slot" data-icon="camera"></span>
-          <span>拍题录入</span>
-        </button>
         ${
           queue.length > 0
-            ? `<button class="btn-hero-ghost" id="heroPrintBtn">
-                <span class="icon-slot" data-icon="printer"></span>
-                <span>导出A4卷</span>
+            ? `<button class="btn-hero-ghost" id="heroPrintBtn" title="导出空白A4错题卷">
+                <span class="icon-slot" data-icon="printer" style="width:16px;height:16px;"></span>
+                <span>A4卷</span>
               </button>`
             : ''
         }
       </div>
     </section>
 
-    <div class="mini-stats-grid">
-      <div class="mini-stat-card">
-        <span class="mini-stat-value" style="color: var(--rose)">${dueCount}</span>
-        <span class="mini-stat-label">今日到期复习</span>
-      </div>
-      <div class="mini-stat-card">
-        <span class="mini-stat-value" style="color: var(--emerald)">${masteredCount}</span>
-        <span class="mini-stat-label">已彻底斩题</span>
-      </div>
-      <div class="mini-stat-card">
-        <span class="mini-stat-value" style="color: var(--primary)">${state.mistakes.length}</span>
-        <span class="mini-stat-label">考研错题总数</span>
-      </div>
-    </div>
-
-    <div class="section-header">
-      <h3 class="section-title">考研刷题情境</h3>
-      <span class="section-hint">按备考阶段自由切换</span>
-    </div>
+    <!-- 情境切换 -->
     <div class="mode-pills" id="modePills">
       ${PUSH_MODES.map(
         (m) => `
@@ -242,54 +210,37 @@ function renderTodayView(container) {
       ).join('')}
     </div>
 
-    ${
-      usedSubjects.length > 2
-        ? `
-      <div class="chip-scroll" style="margin-top: 10px;" id="todaySubjectFilter">
-        ${usedSubjects
-          .map(
-            (sub) => `
-          <button class="filter-chip ${state.pushSubject === sub ? 'active' : ''}" data-subject="${esc(sub)}">
-            ${sub === 'all' ? '全部科目' : esc(sub)}
-          </button>
-        `
-          )
-          .join('')}
-      </div>
-    `
-        : ''
-    }
-
+    <!-- 清爽单列待刷列表 -->
     <div class="section-header">
-      <h3 class="section-title">本轮推送队列（${queue.length}）</h3>
-      <span class="section-hint">真题错题自动加权置顶</span>
+      <h3 class="section-title">待刷清单</h3>
+      <span class="section-hint">点击任意题查看详情</span>
     </div>
 
     ${
       queue.length === 0
         ? `
       <div class="empty-state">
-        <div class="empty-emoji">🎯</div>
-        <div class="empty-title">当前情境已全部完成</div>
-        <div class="empty-desc">可以切换“历年真题”或“限时抽考”继续保持手感，或拍下今天的新错题。</div>
-        <button class="btn btn-primary" id="emptyCaptureBtn">拍照录入错题</button>
+        <div class="empty-emoji">🐸</div>
+        <div class="empty-title">奶蛙为你点赞，当前情境已刷完！</div>
+        <div class="empty-desc">可以切换其他刷题模式，或点击底部拍照按钮收录新错题。</div>
+        <button class="btn btn-primary" id="emptyCaptureBtn">拍照录新题</button>
       </div>
     `
         : `
-      <div class="mistake-grid">
-        ${queue.map((m) => renderMistakeCardHtml(m)).join('')}
+      <div class="mistake-list">
+        ${queue.map((m) => renderMistakeRowHtml(m)).join('')}
       </div>
     `
     }
   `;
 
+  container.querySelector('#goTargetSettings')?.addEventListener('click', () => switchTab('settings'));
   container.querySelector('#openPomodoroBtn')?.addEventListener('click', () => openPomodoroModal());
   container.querySelector('#startReviewBtn')?.addEventListener('click', () => {
     if (queue.length > 0) startReviewSession(queue, { timed: state.pushMode === 'timed' });
   });
-  container.querySelector('#heroCaptureBtn')?.addEventListener('click', () => openCaptureModal());
   container.querySelector('#heroPrintBtn')?.addEventListener('click', () => {
-    openPrintablePaperModal(queue, `考研拾错 · ${currentModeObj.label}专项卷`);
+    openPrintablePaperModal(queue, `奶蛙考研 · ${currentModeObj.label}专项卷`);
   });
   container.querySelector('#emptyCaptureBtn')?.addEventListener('click', () => openCaptureModal());
 
@@ -300,37 +251,22 @@ function renderTodayView(container) {
     });
   });
 
-  container.querySelectorAll('#todaySubjectFilter .filter-chip').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.pushSubject = btn.dataset.subject;
-      renderCurrentView();
-    });
-  });
-
-  bindMistakeCardEvents(container);
+  bindMistakeRowEvents(container);
 }
 
-/* ==================== 2. 考研错题本视图 ==================== */
+/* ==================== 2. 极简错题本视图 ==================== */
 function renderLibraryView(container) {
   const todayEnd = endOfToday();
   const subjects = ['all', ...new Set([...state.settings.subjects, ...state.mistakes.map((m) => m.subject)])];
-  const sources = ['all', ...new Set([...state.settings.sources, ...state.mistakes.map((m) => m.source).filter(Boolean)])];
-  const statuses = [
-    { id: 'all', label: '全部状态' },
-    { id: 'due', label: '今日到期' },
-    { id: 'learning', label: '未斩题' },
-    { id: 'mastered', label: '已斩题' },
-    { id: 'starred', label: '压轴收藏' }
-  ];
 
   const q = state.libSearch.trim().toLowerCase();
   const filtered = state.mistakes.filter((m) => {
     if (state.libSubject !== 'all' && m.subject !== state.libSubject) return false;
-    if (state.libSource !== 'all' && m.source !== state.libSource) return false;
     if (state.libStatus === 'due' && (m.nextReviewAt || 0) > todayEnd) return false;
     if (state.libStatus === 'learning' && m.status === 'mastered') return false;
     if (state.libStatus === 'mastered' && m.status !== 'mastered') return false;
     if (state.libStatus === 'starred' && !m.starred) return false;
+    if (state.libStatus === 'realExam' && !(m.source || '').includes('真题')) return false;
     if (q) {
       const hay = `${m.title || ''} ${m.chapter || ''} ${m.source || ''} ${m.questionText || ''} ${m.hint || ''} ${m.answerText || ''} ${m.subject || ''} ${(m.errorTags || []).join(' ')}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -341,34 +277,32 @@ function renderLibraryView(container) {
   container.innerHTML = `
     <div class="page-header">
       <div>
-        <h1 class="page-title">考研错题本</h1>
-        <p class="page-subtitle">共 ${state.mistakes.length} 题，当前筛选 ${filtered.length} 题</p>
+        <h1 class="page-title">错题本</h1>
+        <p class="page-subtitle">共 ${state.mistakes.length} 题 · 当前显示 ${filtered.length} 题</p>
       </div>
-      <div style="display:flex;gap:8px;">
-        <button class="btn btn-secondary" id="libExportPaperBtn" ${filtered.length === 0 ? 'disabled' : ''} title="导出当前筛选错题为可打印 A4 空白重刷卷">
-          <span class="icon-slot" data-icon="printer"></span>
-          <span>导出A4卷</span>
-        </button>
-        <button class="btn btn-primary" id="libCaptureBtn">
-          <span class="icon-slot" data-icon="plus"></span>
-          <span>录新题</span>
-        </button>
-      </div>
+      <button class="btn btn-secondary" id="libExportPaperBtn" ${filtered.length === 0 ? 'disabled' : ''} style="padding:8px 13px;font-size:13px;">
+        <span class="icon-slot" data-icon="printer" style="width:16px;height:16px;"></span>
+        <span>导出A4卷</span>
+      </button>
     </div>
 
     <div class="filter-bar">
-      <div class="search-box">
-        <span class="icon-slot" data-icon="search"></span>
-        <input class="search-input" id="libSearchInput" type="search" placeholder="搜索考点、章节、题源（如真题/880）、错因或思路..." value="${esc(state.libSearch)}" />
+      <div class="search-row">
+        <div class="search-box">
+          <span class="icon-slot" data-icon="search"></span>
+          <input class="search-input" id="libSearchInput" type="search" placeholder="搜索题目、考点、真题或笔记..." value="${esc(state.libSearch)}" />
+        </div>
+        <select class="form-select" id="libStatusSelect" style="width:108px;padding:10px 8px;font-size:13px;">
+          <option value="all" ${state.libStatus === 'all' ? 'selected' : ''}>全部状态</option>
+          <option value="due" ${state.libStatus === 'due' ? 'selected' : ''}>今日到期</option>
+          <option value="realExam" ${state.libStatus === 'realExam' ? 'selected' : ''}>仅看真题</option>
+          <option value="learning" ${state.libStatus === 'learning' ? 'selected' : ''}>未斩题</option>
+          <option value="mastered" ${state.libStatus === 'mastered' ? 'selected' : ''}>已斩题</option>
+          <option value="starred" ${state.libStatus === 'starred' ? 'selected' : ''}>压轴收藏</option>
+        </select>
       </div>
       <div class="chip-scroll" id="libSubjectChips">
         ${subjects.map((sub) => `<button class="filter-chip ${state.libSubject === sub ? 'active' : ''}" data-subject="${esc(sub)}">${sub === 'all' ? '全部科目' : esc(sub)}</button>`).join('')}
-      </div>
-      <div class="chip-scroll" id="libSourceChips">
-        ${sources.map((src) => `<button class="filter-chip ${state.libSource === src ? 'active' : ''}" data-source="${esc(src)}">${src === 'all' ? '全部题源' : esc(src)}</button>`).join('')}
-      </div>
-      <div class="chip-scroll" id="libStatusChips">
-        ${statuses.map((st) => `<button class="filter-chip ${state.libStatus === st.id ? 'active' : ''}" data-status="${st.id}">${st.label}</button>`).join('')}
       </div>
     </div>
 
@@ -377,17 +311,16 @@ function renderLibraryView(container) {
         ? `
       <div class="empty-state">
         <div class="empty-emoji">📚</div>
-        <div class="empty-title">没有找到符合条件的错题</div>
-        <div class="empty-desc">调整上方科目/题源筛选，或点击右上角拍照收录新题。</div>
+        <div class="empty-title">暂无符合条件的错题</div>
+        <div class="empty-desc">换个筛选条件试试，或点击拍照录入新错题。</div>
       </div>
     `
-        : `<div class="mistake-grid">${filtered.map((m) => renderMistakeCardHtml(m)).join('')}</div>`
+        : `<div class="mistake-list">${filtered.map((m) => renderMistakeRowHtml(m)).join('')}</div>`
     }
   `;
 
-  container.querySelector('#libCaptureBtn')?.addEventListener('click', () => openCaptureModal());
   container.querySelector('#libExportPaperBtn')?.addEventListener('click', () => {
-    if (filtered.length > 0) openPrintablePaperModal(filtered, '考研拾错 · 错题本重刷卷');
+    if (filtered.length > 0) openPrintablePaperModal(filtered, '奶蛙考研 · 错题本重刷卷');
   });
 
   container.querySelector('#libSearchInput')?.addEventListener('input', (e) => {
@@ -400,64 +333,50 @@ function renderLibraryView(container) {
     }
   });
 
+  container.querySelector('#libStatusSelect')?.addEventListener('change', (e) => {
+    state.libStatus = e.target.value;
+    renderCurrentView();
+  });
+
   container.querySelectorAll('#libSubjectChips .filter-chip').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.libSubject = btn.dataset.subject;
       renderCurrentView();
     });
   });
-  container.querySelectorAll('#libSourceChips .filter-chip').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.libSource = btn.dataset.source;
-      renderCurrentView();
-    });
-  });
-  container.querySelectorAll('#libStatusChips .filter-chip').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.libStatus = btn.dataset.status;
-      renderCurrentView();
-    });
-  });
 
-  bindMistakeCardEvents(container);
+  bindMistakeRowEvents(container);
 }
 
-function renderMistakeCardHtml(m) {
+function renderMistakeRowHtml(m) {
   const dueText = formatRelativeDue(m.nextReviewAt || Date.now(), m.status);
   const isOverdue = (m.nextReviewAt || 0) <= endOfToday() && m.status !== 'mastered';
   const isMastered = m.status === 'mastered';
 
   return `
-    <article class="mistake-card" data-id="${esc(m.id)}">
-      <div class="mistake-thumb-wrap">
-        ${
-          m.questionImage
-            ? `<img class="mistake-thumb" src="${m.questionImage}" alt="${esc(m.title)}" loading="lazy" />`
-            : `<div class="mistake-thumb-placeholder">${esc(m.questionText || m.title || '文字错题')}</div>`
-        }
-        <span class="thumb-subject-badge">${esc(m.subject)}</span>
-        ${m.source ? `<span class="thumb-source-badge">${esc(m.source)}</span>` : ''}
-        <button class="thumb-star-btn ${m.starred ? 'starred' : ''}" data-star-id="${esc(m.id)}" title="收藏压轴题">
-          <span class="icon-slot" data-icon="${m.starred ? 'starFilled' : 'star'}"></span>
-        </button>
+    <article class="mistake-row-card" data-id="${esc(m.id)}">
+      <div class="row-thumb">
+        ${m.questionImage ? `<img src="${m.questionImage}" alt="${esc(m.title)}" loading="lazy" />` : esc(m.subject)}
       </div>
-      <div class="mistake-card-body">
-        <div class="mistake-card-title">${esc(m.title || m.questionText || '未命名错题')}</div>
-        <div class="tag-row">
-          ${m.chapter ? `<span class="tag tag-primary">${esc(m.chapter)}</span>` : ''}
-          ${(m.errorTags || []).slice(0, 2).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
-          ${(m.wrongCount || 0) >= 2 ? `<span class="tag tag-danger">错 ${m.wrongCount} 次</span>` : ''}
+      <div class="row-main">
+        <div class="row-title">${esc(m.title || m.questionText || '未命名错题')}</div>
+        <div class="row-meta">
+          <span class="tag tag-primary">${esc(m.subject)}</span>
+          ${m.source ? `<span class="tag">${esc(m.source)}</span>` : ''}
+          ${(m.wrongCount || 0) >= 2 ? `<span class="tag tag-danger">错${m.wrongCount}次</span>` : ''}
         </div>
-        <div class="mistake-card-footer">
-          <span class="due-chip ${isOverdue ? 'overdue' : isMastered ? 'mastered' : ''}">${dueText}</span>
-          <span>${'★'.repeat(m.difficulty || 3)}</span>
-        </div>
+      </div>
+      <div class="row-right">
+        <button class="star-mini-btn ${m.starred ? 'starred' : ''}" data-star-id="${esc(m.id)}" title="收藏">
+          <span class="icon-slot" style="width:17px;height:17px;" data-icon="${m.starred ? 'starFilled' : 'star'}"></span>
+        </button>
+        <span class="due-chip ${isOverdue ? 'overdue' : isMastered ? 'mastered' : ''}">${dueText}</span>
       </div>
     </article>
   `;
 }
 
-function bindMistakeCardEvents(root) {
+function bindMistakeRowEvents(root) {
   root.querySelectorAll('[data-star-id]').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -470,7 +389,7 @@ function bindMistakeCardEvents(root) {
     });
   });
 
-  root.querySelectorAll('.mistake-card').forEach((card) => {
+  root.querySelectorAll('.mistake-row-card').forEach((card) => {
     card.addEventListener('click', () => {
       const item = state.mistakes.find((x) => x.id === card.dataset.id);
       if (item) openDetailModal(item);
@@ -509,12 +428,12 @@ function renderStatsView(container) {
   container.innerHTML = `
     <div class="page-header">
       <div>
-        <h1 class="page-title">备考学情报告</h1>
-        <p class="page-subtitle">精准定位各科薄弱点，把丢分项变成提分点</p>
+        <h1 class="page-title">备考学情</h1>
+        <p class="page-subtitle">看清薄弱环节，稳步提分</p>
       </div>
     </div>
 
-    <div class="mini-stats-grid" style="grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));">
+    <div class="mini-stats-grid">
       <div class="mini-stat-card">
         <span class="mini-stat-value" style="color: var(--primary)">${totalReviews}</span>
         <span class="mini-stat-label">累计重刷题次</span>
@@ -529,14 +448,13 @@ function renderStatsView(container) {
       </div>
       <div class="mini-stat-card">
         <span class="mini-stat-value" style="color: var(--amber)">${realExamCount} 题</span>
-        <span class="mini-stat-label">已收录历年真题</span>
+        <span class="mini-stat-label">历年真题错题</span>
       </div>
     </div>
 
-    <div class="card" style="margin-bottom: 16px;">
+    <div class="card" style="margin-bottom: 14px;">
       <div class="section-header" style="margin-top: 0;">
-        <h3 class="section-title">近 7 天重刷曲线</h3>
-        <span class="section-hint">保持每日手感不断档</span>
+        <h3 class="section-title">近 7 天重刷趋势</h3>
       </div>
       <div class="bar-chart">
         ${last7
@@ -569,11 +487,9 @@ function renderStatsView(container) {
                 <div class="progress-row">
                   <div class="progress-row-head">
                     <strong>${esc(s.subject)}</strong>
-                    <span>已斩 ${s.mastered}/${s.total} (${pct}%)</span>
+                    <span>${s.mastered}/${s.total} (${pct}%)</span>
                   </div>
-                  <div class="progress-bar-bg">
-                    <div class="progress-bar-fg" style="width: ${pct}%"></div>
-                  </div>
+                  <div class="progress-bar-bg"><div class="progress-bar-fg" style="width:${pct}%"></div></div>
                 </div>
               `;
                 })
@@ -582,10 +498,10 @@ function renderStatsView(container) {
       </div>
 
       <div class="card">
-        <h3 class="section-title" style="margin-bottom: 14px;">高频失分原因 TOP</h3>
+        <h3 class="section-title" style="margin-bottom: 14px;">高频失分原因</h3>
         ${
           topTags.length === 0
-            ? `<p class="page-subtitle">录题时打上错因标签，自动为你生成失分诊断</p>`
+            ? `<p class="page-subtitle">录题时标记错因，自动生成诊断</p>`
             : topTags
                 .map(([tag, count]) => {
                   const pct = Math.round((count / maxTagCount) * 100);
@@ -595,9 +511,7 @@ function renderStatsView(container) {
                     <span>${esc(tag)}</span>
                     <strong>${count} 题</strong>
                   </div>
-                  <div class="progress-bar-bg">
-                    <div class="progress-bar-fg" style="width: ${pct}%; background: linear-gradient(90deg, #F59E0B, #F43F5E);"></div>
-                  </div>
+                  <div class="progress-bar-bg"><div class="progress-bar-fg" style="width:${pct}%;background:linear-gradient(90deg,#F59E0B,#F43F5E);"></div></div>
                 </div>
               `;
                 })
@@ -608,7 +522,7 @@ function renderStatsView(container) {
   `;
 }
 
-/* ==================== 4. 考研目标与系统设置 ==================== */
+/* ==================== 4. 我的 & 自定义科目增删 ==================== */
 function renderSettingsView(container) {
   const s = state.settings;
   const nativeMode = isNativeApp();
@@ -616,24 +530,24 @@ function renderSettingsView(container) {
   container.innerHTML = `
     <div class="page-header">
       <div>
-        <h1 class="page-title">考研目标与设置</h1>
-        <p class="page-subtitle">${nativeMode ? '当前运行在独立原生安卓 App 模式' : '当前为预览模式（打包为 APK 后启用原生定时提醒）'}</p>
+        <h1 class="page-title">我的与设置</h1>
+        <p class="page-subtitle">${nativeMode ? '奶蛙考研 · 独立原生版' : '奶蛙考研 · 预览模式'}</p>
       </div>
     </div>
 
-    <div class="card" style="margin-bottom: 16px;">
-      <h3 class="section-title" style="margin-bottom: 12px;">考研目标配置</h3>
+    <div class="card" style="margin-bottom: 14px;">
+      <h3 class="section-title" style="margin-bottom: 12px;">考研目标</h3>
       <div class="form-group">
         <label class="form-label">目标院校 / 备考宣言</label>
-        <input class="form-input" id="setTargetSchool" value="${esc(s.targetSchool)}" placeholder="例如：清华大学 · 计算机 408 一战上岸" />
+        <input class="form-input" id="setTargetSchool" value="${esc(s.targetSchool)}" placeholder="例如：冲击理想院校 · 一战上岸" />
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
         <div class="form-group" style="margin-bottom:0;">
-          <label class="form-label">考研初试日期</label>
+          <label class="form-label">初试日期</label>
           <input class="form-input" type="date" id="setExamDate" value="${esc(s.examDate)}" />
         </div>
         <div class="form-group" style="margin-bottom:0;">
-          <label class="form-label">当前备考阶段</label>
+          <label class="form-label">备考阶段</label>
           <select class="form-select" id="setStudyStage">
             ${['基础期', '强化期', '冲刺期'].map((st) => `<option value="${st}" ${s.studyStage === st ? 'selected' : ''}>${st}</option>`).join('')}
           </select>
@@ -641,76 +555,84 @@ function renderSettingsView(container) {
       </div>
     </div>
 
-    <div class="card" style="margin-bottom: 16px;">
+    <!-- 自定义科目：支持自由添加与删除 -->
+    <div class="card" style="margin-bottom: 14px;">
+      <div class="section-header" style="margin-top:0;">
+        <h3 class="section-title">考研科目管理</h3>
+        <span class="section-hint">点击 × 可删除科目</span>
+      </div>
+      <div class="selectable-chips" style="margin-bottom: 12px;" id="subjectManageList">
+        ${s.subjects
+          .map(
+            (sub) => `
+          <span class="subject-chip-item">
+            <span>${esc(sub)}</span>
+            <button type="button" class="subject-del-btn" data-del-subject="${esc(sub)}" title="删除科目">×</button>
+          </span>
+        `
+          )
+          .join('')}
+      </div>
+      <div style="display: flex; gap: 8px;">
+        <input class="form-input" id="newSubjectInput" placeholder="添加自定义科目（如：808电路、法硕、333）" />
+        <button class="btn btn-primary" id="addSubjectBtn" style="white-space: nowrap;">添加</button>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom: 14px;">
       <div class="setting-item">
         <div>
-          <div class="setting-title">每日定时复习通知（原生提醒）</div>
-          <div class="setting-desc">在安卓手机通知栏定时提醒重刷今日错题</div>
+          <div class="setting-title">每日定时提醒</div>
+          <div class="setting-desc">原生系统通知提醒今日重刷</div>
         </div>
         <button class="switch ${s.reminderEnabled ? 'on' : ''}" id="setReminderSwitch"></button>
       </div>
       <div class="setting-item">
         <div>
-          <div class="setting-title">每日提醒时间</div>
-          <div class="setting-desc">建议设在晚上复盘或早晨背书时段</div>
+          <div class="setting-title">提醒时间</div>
+          <div class="setting-desc">建议设在晚自习复盘时段</div>
         </div>
-        <input class="form-input" type="time" id="setReminderTime" value="${esc(s.reminderTime || '20:30')}" style="width:120px;" />
+        <input class="form-input" type="time" id="setReminderTime" value="${esc(s.reminderTime || '20:30')}" style="width:116px;" />
       </div>
       <div class="setting-item">
         <div>
-          <div class="setting-title">每日推送题量上限</div>
-          <div class="setting-desc">控制每天智能推送的最大错题数</div>
+          <div class="setting-title">每日推送上限</div>
+          <div class="setting-desc">合理控量，保持每天刷完的成就感</div>
         </div>
-        <select class="form-select" id="setDailyLimit" style="width: 120px;">
-          ${[10, 15, 20, 30, 50].map((n) => `<option value="${n}" ${s.dailyLimit === n ? 'selected' : ''}>${n} 题 / 天</option>`).join('')}
+        <select class="form-select" id="setDailyLimit" style="width: 112px;">
+          ${[10, 15, 20, 30, 50].map((n) => `<option value="${n}" ${s.dailyLimit === n ? 'selected' : ''}>${n} 题/天</option>`).join('')}
         </select>
       </div>
       <div class="setting-item">
         <div>
           <div class="setting-title">遗忘曲线强度</div>
-          <div class="setting-desc">冲刺期建议切换为“考前冲刺加密”</div>
+          <div class="setting-desc">冲刺期可调高复习频率</div>
         </div>
-        <select class="form-select" id="setStrategy" style="width: 150px;">
-          <option value="intensive" ${s.strategy === 'intensive' ? 'selected' : ''}>考前冲刺加密</option>
+        <select class="form-select" id="setStrategy" style="width: 138px;">
+          <option value="intensive" ${s.strategy === 'intensive' ? 'selected' : ''}>冲刺加密</option>
           <option value="balanced" ${s.strategy === 'balanced' ? 'selected' : ''}>标准艾宾浩斯</option>
-          <option value="relaxed" ${s.strategy === 'relaxed' ? 'selected' : ''}>基础期稳健</option>
+          <option value="relaxed" ${s.strategy === 'relaxed' ? 'selected' : ''}>基础稳健</option>
         </select>
       </div>
       <div class="setting-item">
         <div>
           <div class="setting-title">深色护眼模式</div>
-          <div class="setting-desc">图书馆晚自习或睡前刷题更护眼</div>
+          <div class="setting-desc">夜间刷题柔和不刺眼</div>
         </div>
         <button class="switch ${s.darkMode ? 'on' : ''}" id="setDarkSwitch"></button>
       </div>
     </div>
 
-    <div class="card" style="margin-bottom: 16px;">
-      <h3 class="section-title" style="margin-bottom: 10px;">考研科目管理</h3>
-      <div class="selectable-chips" style="margin-bottom: 12px;">
-        ${s.subjects.map((sub) => `<span class="tag tag-primary" style="padding: 5px 11px; font-size: 13px;">${esc(sub)}</span>`).join('')}
-      </div>
-      <div style="display: flex; gap: 8px;">
-        <input class="form-input" id="newSubjectInput" placeholder="新增专业课科目（如：801宏微观、法硕、管综）" />
-        <button class="btn btn-secondary" id="addSubjectBtn" style="white-space: nowrap;">添加</button>
-      </div>
-    </div>
-
     <div class="card">
-      <h3 class="section-title" style="margin-bottom: 6px;">离线数据备份与管理</h3>
-      <p class="setting-desc" style="margin-bottom: 14px;">所有错题照片和笔记均 100% 离线保存在本机，换手机前可一键导出 JSON 备份。</p>
-      <div style="display: flex; flex-wrap: wrap; gap: 10px;">
-        <button class="btn btn-secondary" id="exportBackupBtn">
-          <span class="icon-slot" data-icon="download"></span>
-          <span>导出备份</span>
-        </button>
+      <h3 class="section-title" style="margin-bottom: 10px;">数据备份与管理</h3>
+      <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+        <button class="btn btn-secondary" id="exportBackupBtn"><span class="icon-slot" data-icon="download"></span><span>导出备份</span></button>
         <label class="btn btn-secondary" style="cursor: pointer;">
-          <span class="icon-slot" data-icon="upload"></span>
-          <span>导入恢复</span>
+          <span class="icon-slot" data-icon="upload"></span><span>导入恢复</span>
           <input type="file" id="importBackupInput" accept="application/json" hidden />
         </label>
-        <button class="btn btn-secondary" id="restoreSampleBtn">恢复考研示例题</button>
-        <button class="btn btn-danger" id="clearAllBtn">清空全部数据</button>
+        <button class="btn btn-secondary" id="restoreSampleBtn">恢复示例题</button>
+        <button class="btn btn-danger" id="clearAllBtn">清空数据</button>
       </div>
     </div>
   `;
@@ -724,27 +646,63 @@ function renderSettingsView(container) {
       dueCount: getDueCount(state.mistakes)
     });
     if (res.ok) {
-      showToast(state.settings.reminderEnabled ? `已设定每天 ${state.settings.reminderTime} 系统提醒` : '已关闭每日提醒');
+      showToast(state.settings.reminderEnabled ? `已设定每天 ${state.settings.reminderTime} 提醒` : '已关闭每日提醒');
     } else if (res.reason === 'web_preview') {
-      showToast('已保存提醒时间（安装原生 APK 后自动生效）');
+      showToast('已保存提醒设置');
     }
   };
 
   container.querySelector('#setTargetSchool').addEventListener('change', async (e) => {
-    state.settings.targetSchool = e.target.value.trim() || '考研一战成硕';
+    state.settings.targetSchool = e.target.value.trim() || '考研一战上岸';
     await db.saveSettings(state.settings);
-    showToast('已更新目标院校');
+    showToast('已更新考研目标');
   });
   container.querySelector('#setExamDate').addEventListener('change', async (e) => {
     state.settings.examDate = e.target.value;
     await saveReminder();
-    showToast('已更新考研倒计时日期');
+    showToast('已更新初试倒计时');
   });
   container.querySelector('#setStudyStage').addEventListener('change', async (e) => {
     state.settings.studyStage = e.target.value;
     await db.saveSettings(state.settings);
-    showToast(`当前阶段：${state.settings.studyStage}`);
+    showToast(`已切换至${state.settings.studyStage}`);
   });
+
+  // 自定义删除科目
+  container.querySelectorAll('[data-del-subject]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const sub = btn.dataset.delSubject;
+      if (state.settings.subjects.length <= 1) {
+        return showToast('至少保留 1 个考研科目哦');
+      }
+      const usedCount = state.mistakes.filter((m) => m.subject === sub).length;
+      if (usedCount > 0 && !confirm(`「${sub}」下已有 ${usedCount} 道错题，删除该科目标签不会删掉已有错题，确认删除吗？`)) {
+        return;
+      }
+      state.settings.subjects = state.settings.subjects.filter((x) => x !== sub);
+      if (state.libSubject === sub) state.libSubject = 'all';
+      await db.saveSettings(state.settings);
+      showToast(`已删除科目：${sub}`);
+      renderCurrentView();
+    });
+  });
+
+  // 自定义添加科目
+  const doAddSubject = async () => {
+    const input = container.querySelector('#newSubjectInput');
+    const val = input.value.trim();
+    if (!val) return;
+    if (state.settings.subjects.includes(val)) return showToast('该科目已存在');
+    state.settings.subjects.push(val);
+    await db.saveSettings(state.settings);
+    showToast(`已添加科目：${val}`);
+    renderCurrentView();
+  };
+  container.querySelector('#addSubjectBtn').addEventListener('click', doAddSubject);
+  container.querySelector('#newSubjectInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') doAddSubject();
+  });
+
   container.querySelector('#setReminderSwitch').addEventListener('click', async () => {
     state.settings.reminderEnabled = !state.settings.reminderEnabled;
     await saveReminder();
@@ -771,28 +729,17 @@ function renderSettingsView(container) {
     renderCurrentView();
   });
 
-  container.querySelector('#addSubjectBtn').addEventListener('click', async () => {
-    const val = container.querySelector('#newSubjectInput').value.trim();
-    if (!val) return;
-    if (state.settings.subjects.includes(val)) return showToast('该科目已存在');
-    state.settings.subjects.push(val);
-    await db.saveSettings(state.settings);
-    showToast(`已添加科目：${val}`);
-    renderCurrentView();
-  });
-
   container.querySelector('#exportBackupBtn').addEventListener('click', async () => {
     const data = await db.exportAll();
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `考研拾错备份_${getDateKey()}.json`;
+    a.download = `奶蛙考研备份_${getDateKey()}.json`;
     a.click();
     URL.revokeObjectURL(url);
     showToast('备份已导出');
   });
-
   container.querySelector('#importBackupInput').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -805,15 +752,13 @@ function renderSettingsView(container) {
       showToast('导入失败：' + err.message);
     }
   });
-
   container.querySelector('#restoreSampleBtn').addEventListener('click', async () => {
     for (const sItem of createSampleMistakes()) await db.saveMistake(sItem);
     await reloadData();
-    showToast('已恢复 5 道考研示例错题');
+    showToast('已恢复 5 道考研示例题');
   });
-
   container.querySelector('#clearAllBtn').addEventListener('click', async () => {
-    if (!confirm('确定要清空全部错题与刷题记录吗？此操作不可撤销。')) return;
+    if (!confirm('确定要清空全部错题与刷题记录吗？')) return;
     await db.clearAllMistakes();
     await db.clearAllReviews();
     await reloadData();
@@ -836,24 +781,21 @@ function openCaptureModal(editingItem = null) {
     <div class="modal-backdrop" id="captureBackdrop">
       <div class="modal-sheet">
         <div class="modal-header">
-          <h2 class="modal-title">${isEdit ? '编辑考研错题' : '拍照 / 录入考研错题'}</h2>
+          <h2 class="modal-title">${isEdit ? '编辑错题' : '拍照录题'}</h2>
           <button class="btn-icon" id="closeCaptureBtn"><span class="icon-slot" data-icon="close"></span></button>
         </div>
         <div class="modal-body">
           <div class="form-group">
-            <label class="form-label">题目照片（拍照 / 相册 / 拖拽 / Ctrl+V 粘贴）</label>
             <div id="questionUploadZone" class="capture-dropzone" ${questionDataUrl ? 'hidden' : ''}>
-              <div style="font-size: 30px; margin-bottom: 4px;">📷</div>
-              <div style="font-weight: 600;">拍下考研错题，支持一键扫描去灰 & 涂白原答案</div>
+              <div style="font-size: 28px; margin-bottom: 4px;">📷</div>
+              <div style="font-weight: 700; font-size: 14px;">拍下错题，支持扫描去灰 & 涂白原答案</div>
               <div class="capture-btn-row">
                 <label class="btn btn-primary" style="cursor: pointer;">
-                  <span class="icon-slot" data-icon="camera"></span>
-                  <span>拍照上传</span>
+                  <span class="icon-slot" data-icon="camera"></span><span>拍照上传</span>
                   <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden />
                 </label>
                 <label class="btn btn-secondary" style="cursor: pointer;">
-                  <span class="icon-slot" data-icon="image"></span>
-                  <span>从相册选择</span>
+                  <span class="icon-slot" data-icon="image"></span><span>相册选图</span>
                   <input type="file" id="galleryInput" accept="image/*" hidden />
                 </label>
               </div>
@@ -862,8 +804,8 @@ function openCaptureModal(editingItem = null) {
             <div id="questionEditorWrap" ${questionDataUrl ? '' : 'hidden'}>
               <div class="editor-stage"><canvas id="questionEditorCanvas"></canvas></div>
               <div class="editor-toolbar">
-                <button type="button" class="tool-btn" id="toolBrushBtn"><span class="icon-slot" data-icon="eraser"></span><span>涂白原答案</span></button>
-                <input type="range" id="brushSizeRange" min="12" max="64" value="28" style="width: 72px; display: none;" />
+                <button type="button" class="tool-btn" id="toolBrushBtn"><span class="icon-slot" data-icon="eraser"></span><span>涂白答案</span></button>
+                <input type="range" id="brushSizeRange" min="12" max="64" value="28" style="width: 68px; display: none;" />
                 <button type="button" class="tool-btn" id="toolEnhanceBtn"><span class="icon-slot" data-icon="wand"></span><span>扫描增强</span></button>
                 <button type="button" class="tool-btn" id="toolRotateBtn"><span class="icon-slot" data-icon="rotate"></span><span>旋转</span></button>
                 <button type="button" class="tool-btn" id="toolUndoBtn" disabled><span class="icon-slot" data-icon="undo"></span><span>撤销</span></button>
@@ -874,44 +816,34 @@ function openCaptureModal(editingItem = null) {
 
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
             <div class="form-group">
-              <label class="form-label">考研科目</label>
-              <select class="form-select" id="capSubject">
-                ${state.settings.subjects.map((sub) => `<option value="${esc(sub)}" ${(editingItem?.subject || state.settings.subjects[0]) === sub ? 'selected' : ''}>${esc(sub)}</option>`).join('')}
-              </select>
+              <label class="form-label">所属科目</label>
+              <div style="display:flex;gap:6px;">
+                <select class="form-select" id="capSubject">
+                  ${state.settings.subjects.map((sub) => `<option value="${esc(sub)}" ${(editingItem?.subject || state.settings.subjects[0]) === sub ? 'selected' : ''}>${esc(sub)}</option>`).join('')}
+                </select>
+                <button type="button" class="btn btn-secondary" id="quickAddSubBtn" style="padding:0 11px;" title="快速添加新科目">+</button>
+              </div>
             </div>
             <div class="form-group">
-              <label class="form-label">题目来源（真题自动加权）</label>
+              <label class="form-label">题目来源</label>
               <select class="form-select" id="capSource">
                 ${state.settings.sources.map((src) => `<option value="${esc(src)}" ${(editingItem?.source || '历年真题') === src ? 'selected' : ''}>${esc(src)}</option>`).join('')}
               </select>
             </div>
           </div>
 
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-            <div class="form-group">
-              <label class="form-label">章节 / 核心考点</label>
-              <input class="form-input" id="capChapter" placeholder="如：泰勒展开 / 阅读主旨 / B树" value="${esc(editingItem?.chapter || '')}" />
-            </div>
-            <div class="form-group">
-              <label class="form-label">难度星级</label>
-              <div class="star-picker" id="capStarPicker" style="padding-top: 6px;">
-                ${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-star="${n}" class="${n <= difficulty ? 'active' : ''}"><span class="icon-slot" data-icon="starFilled"></span></button>`).join('')}
-              </div>
-            </div>
+          <div class="form-group">
+            <label class="form-label">题目标题 / 核心考点</label>
+            <input class="form-input" id="capTitle" placeholder="例如：高数泰勒展开求参数 / 英语阅读细节定位" value="${esc(editingItem?.title || '')}" />
           </div>
 
           <div class="form-group">
-            <label class="form-label">题目标题（选填）</label>
-            <input class="form-input" id="capTitle" placeholder="一句话概括本题考察内容" value="${esc(editingItem?.title || '')}" />
+            <label class="form-label">💡 一句话思路提示（选填，刷题卡壳时先点开它）</label>
+            <input class="form-input" id="capHint" placeholder="写一句点醒自己的解题钥匙..." value="${esc(editingItem?.hint || '')}" />
           </div>
 
           <div class="form-group">
-            <label class="form-label">💡 一句话核心思路提示（重刷卡壳时先点开它，不直接剧透答案）</label>
-            <input class="form-input" id="capHint" placeholder="例如：把 e^x 展开到 x³ 项，或回文找 however 后的主句" value="${esc(editingItem?.hint || '')}" />
-          </div>
-
-          <div class="form-group">
-            <label class="form-label">失分错因（多选）</label>
+            <label class="form-label">失分错因</label>
             <div class="selectable-chips" id="capTagChips">
               ${state.settings.errorTags.map((t) => `<button type="button" class="sel-chip ${selectedTags.has(t) ? 'active' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}
             </div>
@@ -919,16 +851,16 @@ function openCaptureModal(editingItem = null) {
 
           <div class="form-group">
             <label class="form-label">文字题干补充（无图时必填）</label>
-            <textarea class="form-textarea" id="capQuestionText" placeholder="可直接粘贴文字题干...">${esc(editingItem?.questionText || '')}</textarea>
+            <textarea class="form-textarea" id="capQuestionText" placeholder="也可粘贴文字题干...">${esc(editingItem?.questionText || '')}</textarea>
           </div>
 
           <div class="form-group">
-            <label class="form-label">完整解析与避坑笔记（重刷时默认隐藏）</label>
-            <textarea class="form-textarea" id="capAnswerText" placeholder="写下标准解法、关键公式与错因反思...">${esc(editingItem?.answerText || '')}</textarea>
+            <label class="form-label">答案与反思解析（刷题时默认隐藏）</label>
+            <textarea class="form-textarea" id="capAnswerText" placeholder="记录标准解法与避坑提醒...">${esc(editingItem?.answerText || '')}</textarea>
           </div>
 
           <div class="form-group" style="margin-bottom:0;">
-            <label class="form-label">答案解析图（可选）</label>
+            <label class="form-label">解析参考图（可选）</label>
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
               <label class="btn btn-secondary" style="cursor:pointer;padding:8px 14px;font-size:13px;">
                 <span class="icon-slot" data-icon="image"></span>
@@ -942,7 +874,7 @@ function openCaptureModal(editingItem = null) {
         </div>
         <div class="modal-footer">
           <button class="btn btn-secondary" id="cancelCaptureBtn">取消</button>
-          <button class="btn btn-primary" id="saveCaptureBtn">${isEdit ? '保存修改' : '保存到考研错题本'}</button>
+          <button class="btn btn-primary" id="saveCaptureBtn">${isEdit ? '保存修改' : '保存错题'}</button>
         </div>
       </div>
     </div>
@@ -968,7 +900,7 @@ function openCaptureModal(editingItem = null) {
     uploadZone.hidden = true;
     editorWrap.hidden = false;
     await editorCtrl.loadDataUrl(questionDataUrl);
-    showToast('照片已载入，可用“涂白原答案”遮盖笔迹');
+    showToast('照片已载入，可涂白原手写答案');
   }
 
   overlay.querySelector('#cameraInput').addEventListener('change', (e) => handleQuestionFile(e.target.files?.[0]));
@@ -989,6 +921,20 @@ function openCaptureModal(editingItem = null) {
   };
   window.addEventListener('paste', pasteHandler);
 
+  // 快捷新增科目
+  overlay.querySelector('#quickAddSubBtn').addEventListener('click', async () => {
+    const name = prompt('输入新科目名称（如：808电路、法硕、333）：');
+    const val = (name || '').trim();
+    if (!val) return;
+    if (!state.settings.subjects.includes(val)) {
+      state.settings.subjects.push(val);
+      await db.saveSettings(state.settings);
+    }
+    const sel = overlay.querySelector('#capSubject');
+    sel.innerHTML = state.settings.subjects.map((sub) => `<option value="${esc(sub)}" ${sub === val ? 'selected' : ''}>${esc(sub)}</option>`).join('');
+    showToast(`已新增科目：${val}`);
+  });
+
   toolBrushBtn.addEventListener('click', () => {
     const next = !editorCtrl.brushMode;
     editorCtrl.setBrushMode(next);
@@ -998,7 +944,7 @@ function openCaptureModal(editingItem = null) {
   brushSizeRange.addEventListener('input', (e) => editorCtrl.setBrushSize(e.target.value));
   overlay.querySelector('#toolEnhanceBtn').addEventListener('click', () => {
     editorCtrl.enhanceDocument();
-    showToast('已应用试卷去灰扫描增强');
+    showToast('已应用试卷去灰增强');
   });
   overlay.querySelector('#toolRotateBtn').addEventListener('click', () => editorCtrl.rotate90());
   toolUndoBtn.addEventListener('click', () => editorCtrl.undo());
@@ -1027,13 +973,6 @@ function openCaptureModal(editingItem = null) {
     removeAnsBtn.hidden = true;
   });
 
-  overlay.querySelectorAll('#capStarPicker button').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      difficulty = Number(btn.dataset.star);
-      overlay.querySelectorAll('#capStarPicker button').forEach((b) => b.classList.toggle('active', Number(b.dataset.star) <= difficulty));
-    });
-  });
-
   overlay.querySelectorAll('#capTagChips .sel-chip').forEach((btn) => {
     btn.addEventListener('click', () => {
       const t = btn.dataset.tag;
@@ -1052,7 +991,6 @@ function openCaptureModal(editingItem = null) {
 
   overlay.querySelector('#saveCaptureBtn').addEventListener('click', async () => {
     const title = overlay.querySelector('#capTitle').value.trim();
-    const chapter = overlay.querySelector('#capChapter').value.trim();
     const hint = overlay.querySelector('#capHint').value.trim();
     const questionText = overlay.querySelector('#capQuestionText').value.trim();
     const answerText = overlay.querySelector('#capAnswerText').value.trim();
@@ -1070,9 +1008,8 @@ function openCaptureModal(editingItem = null) {
           ...editingItem,
           subject,
           source,
-          chapter,
           hint,
-          title: title || chapter || questionText.slice(0, 26) || `${subject}错题`,
+          title: title || questionText.slice(0, 26) || `${subject}错题`,
           questionText,
           questionImage: finalQuestionImg,
           answerText,
@@ -1081,12 +1018,12 @@ function openCaptureModal(editingItem = null) {
           difficulty
         }
       : {
-          id: `ky_${now}_${Math.random().toString(36).slice(2, 7)}`,
+          id: `nw_${now}_${Math.random().toString(36).slice(2, 7)}`,
           subject,
           source,
-          chapter,
+          chapter: '',
           hint,
-          title: title || chapter || questionText.slice(0, 26) || `${subject}拍照错题`,
+          title: title || questionText.slice(0, 26) || `${subject}拍照错题`,
           questionText,
           questionImage: finalQuestionImg,
           answerText,
@@ -1108,7 +1045,7 @@ function openCaptureModal(editingItem = null) {
     await db.saveMistake(record);
     await reloadData();
     closeModal();
-    showToast(isEdit ? '错题已更新' : '已收录并加入今日考研推送！');
+    showToast(isEdit ? '错题已更新' : '已收录并加入今日重刷！');
     renderCurrentView();
   });
 }
@@ -1130,9 +1067,7 @@ function openDetailModal(item) {
         </div>
         <div class="modal-body">
           <div class="tag-row" style="margin-bottom: 12px;">
-            ${item.source ? `<span class="tag tag-primary">${esc(item.source)}</span>` : ''}
-            ${item.chapter ? `<span class="tag">${esc(item.chapter)}</span>` : ''}
-            <span class="tag tag-amber">${'★'.repeat(item.difficulty || 3)}</span>
+            ${item.source ? `<span class="tag">${esc(item.source)}</span>` : ''}
             <span class="tag">${dueText}</span>
             <span class="tag tag-danger">错 ${item.wrongCount || 0} 次</span>
           </div>
@@ -1141,32 +1076,30 @@ function openDetailModal(item) {
             item.questionImage
               ? `<div class="review-img-frame" id="detailQuestionImg" style="margin-bottom: 12px;">
                   <img src="${item.questionImage}" alt="题目图" />
-                  <span class="zoom-hint"><span class="icon-slot" data-icon="zoom"></span>点击放大</span>
+                  <span class="zoom-hint"><span class="icon-slot" data-icon="zoom"></span>放大</span>
                 </div>`
               : ''
           }
           ${item.questionText ? `<div class="review-text-block" style="margin-bottom: 14px;">${esc(item.questionText)}</div>` : ''}
-
           ${
             item.hint
               ? `<div class="hint-card" style="margin-bottom: 12px;">
-                  <div class="hint-title"><span class="icon-slot" data-icon="bulb" style="width:15px;height:15px;"></span>核心思路提示</div>
+                  <div class="hint-title"><span class="icon-slot" data-icon="bulb" style="width:15px;height:15px;"></span>思路提示</div>
                   <div style="font-size:14px;">${esc(item.hint)}</div>
                 </div>`
               : ''
           }
-
           <div class="answer-card" style="box-shadow:none;">
-            <div class="answer-header"><span class="icon-slot" data-icon="check"></span><span>完整解析与反思</span></div>
+            <div class="answer-header"><span class="icon-slot" data-icon="check"></span><span>完整解析</span></div>
             ${item.answerImage ? `<img src="${item.answerImage}" id="detailAnswerImg" style="border-radius:10px;margin-bottom:10px;cursor:zoom-in;" />` : ''}
-            <div class="review-text-block" style="margin-top:0;">${esc(item.answerText || '暂未填写文字解析，点击“编辑”随时补充。')}</div>
+            <div class="review-text-block" style="margin-top:0;">${esc(item.answerText || '暂未录入文字解析。')}</div>
           </div>
         </div>
         <div class="modal-footer" style="justify-content: space-between;">
           <button class="btn btn-danger" id="deleteDetailBtn"><span class="icon-slot" data-icon="trash"></span><span>删除</span></button>
           <div style="display:flex;gap:8px;">
             <button class="btn btn-secondary" id="editDetailBtn"><span class="icon-slot" data-icon="edit"></span><span>编辑</span></button>
-            <button class="btn btn-primary" id="reviewSingleBtn"><span class="icon-slot" data-icon="play"></span><span>立即重刷</span></button>
+            <button class="btn btn-primary" id="reviewSingleBtn"><span class="icon-slot" data-icon="play"></span><span>重刷</span></button>
           </div>
         </div>
       </div>
@@ -1199,7 +1132,7 @@ function openDetailModal(item) {
   });
 }
 
-/* ==================== 7. 沉浸重刷（含思路提示 + 限时倒计时） ==================== */
+/* ==================== 7. 沉浸重刷 ==================== */
 function clearReviewTimer() {
   if (state.reviewTimerId) {
     clearInterval(state.reviewTimerId);
@@ -1215,7 +1148,7 @@ function startReviewSession(queue, { timed = false } = {}) {
     revealed: false,
     hintShown: false,
     timed,
-    perQuestionLimitSec: 180, // 限时模考每题 3 分钟
+    perQuestionLimitSec: 180,
     questionStartAt: Date.now(),
     startedAt: Date.now(),
     stats: { again: 0, hard: 0, good: 0, easy: 0, masteredNow: 0 }
@@ -1225,9 +1158,7 @@ function startReviewSession(queue, { timed = false } = {}) {
 
 function formatSec(sec) {
   const s = Math.max(0, Math.floor(sec));
-  const m = String(Math.floor(s / 60)).padStart(2, '0');
-  const r = String(s % 60).padStart(2, '0');
-  return `${m}:${r}`;
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
 function renderReviewOverlay() {
@@ -1248,25 +1179,16 @@ function renderReviewOverlay() {
     overlay.innerHTML = `
       <div class="review-fullscreen">
         <div class="review-body" style="display:flex;align-items:center;justify-content:center;">
-          <div class="card" style="max-width:460px;width:100%;text-align:center;padding:32px 24px;">
-            <div style="font-size:48px;margin-bottom:8px;">🏆</div>
-            <h2 style="font-size:21px;font-weight:800;margin-bottom:6px;">${s.timed ? '限时抽考完成！' : '本轮考研重刷完成！'}</h2>
-            <p style="color:var(--text-secondary);font-size:13px;margin-bottom:20px;">遗忘曲线已自动更新下次推送时间，继续保持！</p>
-            <div class="mini-stats-grid" style="margin-bottom:22px;">
-              <div class="mini-stat-card">
-                <span class="mini-stat-value" style="color:var(--primary)">${totalRated}</span>
-                <span class="mini-stat-label">完成题次</span>
-              </div>
-              <div class="mini-stat-card">
-                <span class="mini-stat-value" style="color:var(--emerald)">${passRate}%</span>
-                <span class="mini-stat-label">通过率</span>
-              </div>
-              <div class="mini-stat-card">
-                <span class="mini-stat-value" style="color:var(--amber)">${avgSec}s</span>
-                <span class="mini-stat-label">均题耗时</span>
-              </div>
+          <div class="card" style="max-width:420px;width:100%;text-align:center;padding:32px 24px;">
+            <img src="./icons/icon-192.png" alt="奶蛙" style="width:72px;height:72px;border-radius:20px;margin:0 auto 12px;" />
+            <h2 style="font-size:20px;font-weight:800;margin-bottom:6px;">本轮重刷完成！</h2>
+            <p style="color:var(--text-secondary);font-size:13px;margin-bottom:20px;">奶蛙已帮你排好下一次复习时间</p>
+            <div class="mini-stats-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:20px;">
+              <div class="mini-stat-card"><span class="mini-stat-value" style="color:var(--primary)">${totalRated}</span><span class="mini-stat-label">完成</span></div>
+              <div class="mini-stat-card"><span class="mini-stat-value" style="color:var(--emerald)">${passRate}%</span><span class="mini-stat-label">通过率</span></div>
+              <div class="mini-stat-card"><span class="mini-stat-value" style="color:var(--amber)">${avgSec}s</span><span class="mini-stat-label">均题耗时</span></div>
             </div>
-            <button class="btn btn-primary" id="finishReviewBtn" style="width:100%;padding:13px;">返回备考大厅</button>
+            <button class="btn btn-primary" id="finishReviewBtn" style="width:100%;padding:13px;">返回首页</button>
           </div>
         </div>
       </div>
@@ -1290,15 +1212,15 @@ function renderReviewOverlay() {
   overlay.innerHTML = `
     <div class="review-fullscreen">
       <header class="review-topbar">
-        <button class="btn-icon" id="exitReviewBtn" title="退出"><span class="icon-slot" data-icon="arrowLeft"></span></button>
+        <button class="btn-icon" id="exitReviewBtn"><span class="icon-slot" data-icon="arrowLeft"></span></button>
         <div class="review-progress-track"><div class="review-progress-fill" style="width:${pct}%"></div></div>
         <span class="timer-badge" id="reviewTimerBadge">
           <span class="icon-slot" data-icon="clock" style="width:14px;height:14px;"></span>
           <span id="reviewTimerText">${s.timed ? formatSec(s.perQuestionLimitSec) : '00:00'}</span>
         </span>
         <span class="review-counter">${s.index + 1}/${s.queue.length}</span>
-        <button class="btn-icon" id="openScratchpadBtn" title="草稿纸演算"><span class="icon-slot" data-icon="pen"></span></button>
-        <button class="btn-icon" id="reviewStarBtn" title="收藏" style="color:${item.starred ? '#F59E0B' : ''}">
+        <button class="btn-icon" id="openScratchpadBtn" title="草稿纸"><span class="icon-slot" data-icon="pen"></span></button>
+        <button class="btn-icon" id="reviewStarBtn" style="color:${item.starred ? '#F59E0B' : ''}">
           <span class="icon-slot" data-icon="${item.starred ? 'starFilled' : 'star'}"></span>
         </button>
       </header>
@@ -1310,14 +1232,10 @@ function renderReviewOverlay() {
               <div class="tag-row">
                 <span class="tag tag-primary">${esc(item.subject)}</span>
                 ${item.source ? `<span class="tag">${esc(item.source)}</span>` : ''}
-                ${item.chapter ? `<span class="tag">${esc(item.chapter)}</span>` : ''}
-                ${(item.wrongCount || 0) >= 2 ? `<span class="tag tag-danger">曾错 ${item.wrongCount} 次</span>` : ''}
+                ${(item.wrongCount || 0) >= 2 ? `<span class="tag tag-danger">错${item.wrongCount}次</span>` : ''}
               </div>
-              <span style="font-size:12px;color:var(--text-muted);">${s.timed ? '考场限时中' : '独立思考 / 右上角打草稿'}</span>
             </div>
-
             ${item.title ? `<h2 style="font-size:17px;font-weight:700;margin-bottom:10px;">${esc(item.title)}</h2>` : ''}
-
             ${
               item.questionImage
                 ? `<div class="review-img-frame" id="reviewQuestionImg">
@@ -1332,7 +1250,7 @@ function renderReviewOverlay() {
           ${
             s.hintShown && !s.revealed && item.hint
               ? `<div class="hint-card">
-                  <div class="hint-title"><span class="icon-slot" data-icon="bulb" style="width:15px;height:15px;"></span>核心思路提示（顺着再推一遍！）</div>
+                  <div class="hint-title"><span class="icon-slot" data-icon="bulb" style="width:15px;height:15px;"></span>思路提示</div>
                   <div style="font-size:14px;">${esc(item.hint)}</div>
                 </div>`
               : ''
@@ -1341,11 +1259,11 @@ function renderReviewOverlay() {
           ${
             s.revealed
               ? `<div class="answer-card">
-                  <div class="answer-header"><span class="icon-slot" data-icon="check"></span><span>标准解析与错因复盘</span></div>
-                  ${item.hint ? `<div style="font-size:13px;color:var(--primary);background:var(--primary-soft);padding:8px 12px;border-radius:10px;margin-bottom:10px;">💡 思路：${esc(item.hint)}</div>` : ''}
-                  ${(item.errorTags || []).length > 0 ? `<div class="tag-row" style="margin-bottom:10px;">${item.errorTags.map((t) => `<span class="tag tag-danger">错因：${esc(t)}</span>`).join('')}</div>` : ''}
+                  <div class="answer-header"><span class="icon-slot" data-icon="check"></span><span>标准解析</span></div>
+                  ${item.hint ? `<div style="font-size:13px;color:var(--primary);background:var(--primary-soft);padding:8px 12px;border-radius:10px;margin-bottom:10px;">💡 ${esc(item.hint)}</div>` : ''}
+                  ${(item.errorTags || []).length > 0 ? `<div class="tag-row" style="margin-bottom:10px;">${item.errorTags.map((t) => `<span class="tag tag-danger">${esc(t)}</span>`).join('')}</div>` : ''}
                   ${item.answerImage ? `<div class="review-img-frame" id="reviewAnswerImg" style="margin-bottom:10px;"><img src="${item.answerImage}" alt="解析图" /></div>` : ''}
-                  <div class="review-text-block" style="margin-top:0;">${esc(item.answerText || '暂未录入文字解析，请自行核对思路。')}</div>
+                  <div class="review-text-block" style="margin-top:0;">${esc(item.answerText || '暂未录入文字解析。')}</div>
                 </div>`
               : ''
           }
@@ -1360,21 +1278,19 @@ function renderReviewOverlay() {
                   ${
                     item.hint && !s.hintShown
                       ? `<button class="btn btn-secondary" id="showHintBtn" style="flex:1;padding:13px;">
-                          <span class="icon-slot" data-icon="bulb"></span>
-                          <span>看思路提示</span>
+                          <span class="icon-slot" data-icon="bulb"></span><span>思路提示</span>
                         </button>`
                       : ''
                   }
                   <button class="btn btn-primary" id="revealAnswerBtn" style="flex:1.4;padding:13px;font-size:15px;">
-                    <span class="icon-slot" data-icon="eye"></span>
-                    <span>查看答案与解析</span>
+                    <span class="icon-slot" data-icon="eye"></span><span>查看解析</span>
                   </button>
                 </div>`
               : `<div class="rating-grid">
-                  <button class="rating-btn rating-again" data-rate="again"><strong>完全不会</strong><span>本轮重刷</span></button>
-                  <button class="rating-btn rating-hard" data-rate="hard"><strong>有点模糊</strong><span>${pHard.label}</span></button>
-                  <button class="rating-btn rating-good" data-rate="good"><strong>想起来了</strong><span>${pGood.label}</span></button>
-                  <button class="rating-btn rating-easy" data-rate="easy"><strong>彻底斩题</strong><span>${pEasy.label}</span></button>
+                  <button class="rating-btn rating-again" data-rate="again"><strong>不会</strong><span>本轮重刷</span></button>
+                  <button class="rating-btn rating-hard" data-rate="hard"><strong>模糊</strong><span>${pHard.label}</span></button>
+                  <button class="rating-btn rating-good" data-rate="good"><strong>会做</strong><span>${pGood.label}</span></button>
+                  <button class="rating-btn rating-easy" data-rate="easy"><strong>斩题</strong><span>${pEasy.label}</span></button>
                 </div>`
           }
         </div>
@@ -1384,7 +1300,6 @@ function renderReviewOverlay() {
 
   hydrateStaticIcons(overlay);
 
-  // 实时计时器
   const timerText = overlay.querySelector('#reviewTimerText');
   const timerBadge = overlay.querySelector('#reviewTimerBadge');
   state.reviewTimerId = setInterval(() => {
@@ -1395,7 +1310,7 @@ function renderReviewOverlay() {
         timerText.textContent = formatSec(rem);
         timerBadge.classList.toggle('warn', rem <= 30);
       } else {
-        timerText.textContent = `超时 +${formatSec(-rem)}`;
+        timerText.textContent = `+${formatSec(-rem)}`;
         timerBadge.classList.add('warn');
       }
     } else {
@@ -1418,12 +1333,11 @@ function renderReviewOverlay() {
       saved.starred = item.starred;
       await db.saveMistake(saved);
     }
-    showToast(item.starred ? '已加入压轴收藏' : '已取消收藏');
+    showToast(item.starred ? '已收藏' : '已取消收藏');
     renderReviewOverlay();
   });
   overlay.querySelector('#reviewQuestionImg')?.addEventListener('click', () => openLightbox(item.questionImage));
   overlay.querySelector('#reviewAnswerImg')?.addEventListener('click', () => openLightbox(item.answerImage));
-
   overlay.querySelector('#showHintBtn')?.addEventListener('click', () => {
     s.hintShown = true;
     renderReviewOverlay();
@@ -1461,10 +1375,10 @@ function renderReviewOverlay() {
       s.stats[rating] += 1;
       if (rating === 'again') {
         s.queue.push({ ...updated });
-        showToast('已排入本轮末尾再次巩固');
+        showToast('已排入本轮末尾再刷一次');
       } else if (updated.status === 'mastered' && latest.status !== 'mastered') {
         s.stats.masteredNow += 1;
-        showToast('恭喜斩题！离上岸又近一步 🎯');
+        showToast('成功斩题！🐸✨');
       }
 
       s.index += 1;
@@ -1476,7 +1390,7 @@ function renderReviewOverlay() {
   });
 }
 
-/* ==================== 8. 考研番茄专注钟弹窗 ==================== */
+/* ==================== 8. 番茄专注钟 & 草稿纸 & 放大 ==================== */
 function openPomodoroModal() {
   const modal = document.createElement('div');
   modal.className = 'modal-backdrop';
@@ -1486,20 +1400,19 @@ function openPomodoroModal() {
   let timer = null;
 
   modal.innerHTML = `
-    <div class="modal-sheet" style="max-width:400px;">
+    <div class="modal-sheet" style="max-width:380px;">
       <div class="modal-header">
-        <h2 class="modal-title">考研番茄专注钟</h2>
+        <h2 class="modal-title">奶蛙番茄专注钟</h2>
         <button class="btn-icon" id="pomoCloseBtn"><span class="icon-slot" data-icon="close"></span></button>
       </div>
       <div class="modal-body" style="text-align:center;">
         <div class="selectable-chips" style="justify-content:center;margin-bottom:10px;">
-          <button class="sel-chip active" data-min="25">25 分钟标准</button>
-          <button class="sel-chip" data-min="45">45 分钟真题</button>
-          <button class="sel-chip" data-min="5">5 分钟休息</button>
+          <button class="sel-chip active" data-min="25">25分钟</button>
+          <button class="sel-chip" data-min="45">45分钟真题</button>
+          <button class="sel-chip" data-min="5">5分钟休息</button>
         </div>
         <div class="pomo-display" id="pomoDisplay">25:00</div>
-        <p style="font-size:12px;color:var(--text-muted);margin-bottom:18px;">放下杂念，全神贯注攻克眼前这一轮错题</p>
-        <div style="display:flex;justify-content:center;gap:10px;">
+        <div style="display:flex;justify-content:center;gap:10px;margin-top:16px;">
           <button class="btn btn-primary" id="pomoToggleBtn" style="min-width:120px;">开始专注</button>
           <button class="btn btn-secondary" id="pomoResetBtn">重置</button>
         </div>
@@ -1511,7 +1424,6 @@ function openPomodoroModal() {
 
   const disp = modal.querySelector('#pomoDisplay');
   const toggleBtn = modal.querySelector('#pomoToggleBtn');
-
   const syncDisp = () => (disp.textContent = formatSec(remaining));
   const stop = () => {
     running = false;
@@ -1532,9 +1444,8 @@ function openPomodoroModal() {
   });
 
   toggleBtn.addEventListener('click', () => {
-    if (running) {
-      stop();
-    } else {
+    if (running) stop();
+    else {
       running = true;
       toggleBtn.textContent = '暂停';
       timer = setInterval(() => {
@@ -1542,18 +1453,16 @@ function openPomodoroModal() {
         syncDisp();
         if (remaining <= 0) {
           stop();
-          showToast('🍅 专注计时结束，休息 5 分钟再战！');
+          showToast('🍅 专注结束，休息一下再战！');
         }
       }, 1000);
     }
   });
-
   modal.querySelector('#pomoResetBtn').addEventListener('click', () => {
     stop();
     remaining = durationSec;
     syncDisp();
   });
-
   const close = () => {
     stop();
     modal.remove();
@@ -1564,7 +1473,6 @@ function openPomodoroModal() {
   });
 }
 
-/* ==================== 9. 草稿纸抽屉 & 图片放大 ==================== */
 function openScratchpadDrawer() {
   const drawer = document.createElement('div');
   drawer.className = 'scratchpad-drawer';
@@ -1574,15 +1482,15 @@ function openScratchpadDrawer() {
         <div style="display:flex;align-items:center;gap:12px;">
           <strong style="font-size:15px;">草稿纸演算</strong>
           <div class="color-dots">
-            <button class="color-dot active" data-color="#1E293B" style="background:#1E293B;"></button>
+            <button class="color-dot active" data-color="#1C1917" style="background:#1C1917;"></button>
             <button class="color-dot" data-color="#2563EB" style="background:#2563EB;"></button>
             <button class="color-dot" data-color="#DC2626" style="background:#DC2626;"></button>
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
-          <button class="tool-btn" id="padEraserBtn" style="background:#F1F5F9;color:#0F172A;">橡皮</button>
-          <button class="tool-btn" id="padClearBtn" style="background:#F1F5F9;color:#0F172A;">清空</button>
-          <button class="btn-icon" id="padCloseBtn" style="background:#F1F5F9;color:#0F172A;"><span class="icon-slot" data-icon="close"></span></button>
+          <button class="tool-btn" id="padEraserBtn" style="background:#F4F2EC;color:#1C1917;">橡皮</button>
+          <button class="tool-btn" id="padClearBtn" style="background:#F4F2EC;color:#1C1917;">清空</button>
+          <button class="btn-icon" id="padCloseBtn" style="background:#F4F2EC;color:#1C1917;"><span class="icon-slot" data-icon="close"></span></button>
         </div>
       </div>
       <div class="scratchpad-canvas-wrap"><canvas id="scratchpadCanvas"></canvas></div>
@@ -1624,7 +1532,21 @@ function openLightbox(src) {
   document.body.appendChild(lb);
 }
 
-/* ==================== 10. 启动初始化 ==================== */
+/* ==================== 9. 开屏动画与启动 ==================== */
+function playSplashTransition() {
+  const splash = document.getElementById('splashScreen');
+  if (!splash) return;
+  let dismissed = false;
+  const dismiss = () => {
+    if (dismissed) return;
+    dismissed = true;
+    splash.classList.add('hide');
+    setTimeout(() => splash.remove(), 480);
+  };
+  splash.addEventListener('click', dismiss);
+  setTimeout(dismiss, 1250);
+}
+
 async function bootstrap() {
   hydrateStaticIcons(document);
   await reloadData();
@@ -1650,7 +1572,6 @@ async function bootstrap() {
     if (state.tab === 'settings') renderCurrentView();
   });
 
-  // 在原生 APK 中自动同步一次每日定时通知
   if (isNativeApp() && state.settings.reminderEnabled) {
     syncDailyReminder({
       enabled: true,
@@ -1661,6 +1582,7 @@ async function bootstrap() {
   }
 
   renderCurrentView();
+  playSplashTransition();
 }
 
 bootstrap();

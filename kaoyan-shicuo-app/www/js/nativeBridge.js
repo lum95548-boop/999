@@ -13,7 +13,7 @@ export async function syncNativeStatusBar(darkMode) {
     const StatusBar = window.Capacitor?.Plugins?.StatusBar;
     if (!StatusBar) return;
     await StatusBar.setStyle({ style: darkMode ? 'DARK' : 'LIGHT' });
-    await StatusBar.setBackgroundColor({ color: darkMode ? '#0B1120' : '#4F46E5' });
+    await StatusBar.setBackgroundColor({ color: darkMode ? '#141311' : '#FAF9F6' });
   } catch {
     // 静默忽略
   }
@@ -48,14 +48,14 @@ export async function syncDailyReminder({ enabled, timeStr = '20:30', daysLeft =
 
     const bodyText =
       dueCount > 0
-        ? `距离考研还有 ${daysLeft} 天，今日有 ${dueCount} 道错题待重刷，趁热打铁巩固吧！`
-        : `距离考研还有 ${daysLeft} 天，记得打开考研拾错复盘今日新错题！`;
+        ? `距离考研还有 ${daysLeft} 天，今日有 ${dueCount} 道错题等你重刷，奶蛙陪你稳稳上岸！`
+        : `距离考研还有 ${daysLeft} 天，记得打开奶蛙考研复盘今日错题！`;
 
     await LocalNotifications.schedule({
       notifications: [
         {
           id: 202701,
-          title: '考研拾错 · 每日重刷提醒',
+          title: '奶蛙考研 · 每日重刷提醒',
           body: bodyText,
           schedule: {
             on: { hour, minute },

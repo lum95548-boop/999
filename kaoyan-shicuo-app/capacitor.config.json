@@ -1,20 +1,20 @@
 {
-  "appId": "com.kaoyan.shicuo",
-  "appName": "考研拾错",
+  "appId": "com.naiwa.kaoyan",
+  "appName": "奶蛙考研",
   "webDir": "www",
   "bundledWebRuntime": false,
   "android": {
     "allowMixedContent": true,
-    "backgroundColor": "#F6F7FB"
+    "backgroundColor": "#FAF9F6"
   },
   "plugins": {
     "LocalNotifications": {
       "smallIcon": "ic_stat_icon_config_sample",
-      "iconColor": "#4F46E5"
+      "iconColor": "#F59E0B"
     },
     "StatusBar": {
       "style": "LIGHT",
-      "backgroundColor": "#4F46E5"
+      "backgroundColor": "#FAF9F6"
     }
   }
 }
