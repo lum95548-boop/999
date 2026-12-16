@@ -15,7 +15,15 @@ import { compressImageFile, ImageEditorController } from './imageEditor.js';
 import { ScratchpadController } from './scratchpad.js';
 import { createSampleMistakes, createSampleReviews } from './sampleData.js';
 import { openPrintablePaperModal } from './paperExport.js';
-import { isNativeApp, syncDailyReminder, syncNativeStatusBar } from './nativeBridge.js';
+import {
+  isNativeApp,
+  nativeShareTextFile,
+  registerAndroidBackHandler,
+  syncDailyReminder,
+  syncNativeStatusBar,
+  triggerHaptic
+} from './nativeBridge.js';
+import { AI_PRESETS, analyzeMistakeImage } from './aiVision.js';
 
 const PUSH_MODES = [
   { id: 'smart', label: '智能推荐', icon: 'sparkles', desc: '按遗忘曲线与真题权重智能排序' },
@@ -35,9 +43,18 @@ const state = {
   libSearch: '',
   libSubject: 'all',
   libStatus: 'all',
+  selectedMistakeId: null,
+  splitPadOpen: true,
+  padPaper: 'paper-dot',
+  pencilOnly: false,
+  splitPadCtrl: null,
   session: null,
   reviewTimerId: null
 };
+
+function isWideScreen() {
+  return window.innerWidth >= 960;
+}
 
 function esc(str = '') {
   return String(str)
@@ -104,6 +121,7 @@ function switchTab(tab) {
 
 function renderCurrentView() {
   const container = document.getElementById('viewContainer');
+  container.classList.toggle('wide-mode', state.tab === 'library');
   if (state.tab === 'today') renderTodayView(container);
   else if (state.tab === 'library') renderLibraryView(container);
   else if (state.tab === 'stats') renderStatsView(container);
@@ -315,7 +333,21 @@ function renderLibraryView(container) {
         <div class="empty-desc">换个筛选条件试试，或点击拍照录入新错题。</div>
       </div>
     `
-        : `<div class="mistake-list">${filtered.map((m) => renderMistakeRowHtml(m)).join('')}</div>`
+        : (() => {
+            const activeItem =
+              filtered.find((x) => x.id === state.selectedMistakeId) || filtered[0];
+            state.selectedMistakeId = activeItem?.id || null;
+            return `
+            <div class="library-split-wrap">
+              <div class="library-list-pane">
+                <div class="mistake-list">${filtered.map((m) => renderMistakeRowHtml(m, m.id === state.selectedMistakeId)).join('')}</div>
+              </div>
+              <aside class="library-detail-pane" id="libDetailPane">
+                ${activeItem ? renderInlineDetailHtml(activeItem) : ''}
+              </aside>
+            </div>
+          `;
+          })()
     }
   `;
 
@@ -345,16 +377,82 @@ function renderLibraryView(container) {
     });
   });
 
-  bindMistakeRowEvents(container);
+  bindMistakeRowEvents(container, { splitMode: isWideScreen() });
+  const detailPane = container.querySelector('#libDetailPane');
+  const currentSelected = filtered.find((x) => x.id === state.selectedMistakeId);
+  if (detailPane && currentSelected) {
+    bindInlineDetailEvents(detailPane, currentSelected);
+  }
 }
 
-function renderMistakeRowHtml(m) {
+function renderInlineDetailHtml(item) {
+  const dueText = formatRelativeDue(item.nextReviewAt || Date.now(), item.status);
+  return `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+        <span class="tag tag-primary">${esc(item.subject)}</span>
+        <h2 style="font-size:17px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(item.title || '错题详情')}</h2>
+      </div>
+      <div style="display:flex;gap:6px;flex-shrink:0;">
+        <button class="btn btn-secondary" data-inline-edit style="padding:7px 12px;font-size:12px;">编辑</button>
+        <button class="btn btn-primary" data-inline-review style="padding:7px 12px;font-size:12px;">重刷</button>
+      </div>
+    </div>
+    <div class="tag-row" style="margin-bottom:12px;">
+      ${item.source ? `<span class="tag">${esc(item.source)}</span>` : ''}
+      <span class="tag">${dueText}</span>
+      <span class="tag tag-danger">错 ${item.wrongCount || 0} 次</span>
+      ${(item.errorTags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}
+    </div>
+    ${
+      item.questionImage
+        ? `<div class="review-img-frame" data-inline-qimg style="margin-bottom:12px;">
+            <img src="${item.questionImage}" alt="题目图" />
+            <span class="zoom-hint"><span class="icon-slot" data-icon="zoom"></span>放大</span>
+          </div>`
+        : ''
+    }
+    ${item.questionText ? `<div class="review-text-block" style="margin-bottom:12px;">${esc(item.questionText)}</div>` : ''}
+    ${
+      item.hint
+        ? `<div class="hint-card" style="margin-bottom:12px;">
+            <div class="hint-title"><span class="icon-slot" data-icon="bulb" style="width:15px;height:15px;"></span>思路提示</div>
+            <div style="font-size:14px;">${esc(item.hint)}</div>
+          </div>`
+        : ''
+    }
+    <div class="answer-card" style="box-shadow:none;">
+      <div class="answer-header"><span class="icon-slot" data-icon="check"></span><span>完整解析</span></div>
+      ${item.answerImage ? `<img src="${item.answerImage}" data-inline-aimg style="border-radius:10px;margin-bottom:10px;cursor:zoom-in;" />` : ''}
+      <div class="review-text-block" style="margin-top:0;">${esc(item.answerText || '暂未录入文字解析。')}</div>
+    </div>
+    <div style="margin-top:14px;display:flex;justify-content:flex-end;">
+      <button class="btn btn-danger" data-inline-del style="padding:7px 12px;font-size:12px;">删除此题</button>
+    </div>
+  `;
+}
+
+function bindInlineDetailEvents(pane, item) {
+  pane.querySelector('[data-inline-qimg]')?.addEventListener('click', () => openLightbox(item.questionImage));
+  pane.querySelector('[data-inline-aimg]')?.addEventListener('click', () => openLightbox(item.answerImage));
+  pane.querySelector('[data-inline-edit]')?.addEventListener('click', () => openCaptureModal(item));
+  pane.querySelector('[data-inline-review]')?.addEventListener('click', () => startReviewSession([item], { timed: false }));
+  pane.querySelector('[data-inline-del]')?.addEventListener('click', async () => {
+    if (!confirm('确定要删除这道错题吗？')) return;
+    await db.deleteMistake(item.id);
+    await reloadData();
+    showToast('已删除');
+    renderCurrentView();
+  });
+}
+
+function renderMistakeRowHtml(m, isSelected = false) {
   const dueText = formatRelativeDue(m.nextReviewAt || Date.now(), m.status);
   const isOverdue = (m.nextReviewAt || 0) <= endOfToday() && m.status !== 'mastered';
   const isMastered = m.status === 'mastered';
 
   return `
-    <article class="mistake-row-card" data-id="${esc(m.id)}">
+    <article class="mistake-row-card ${isSelected ? 'selected' : ''}" data-id="${esc(m.id)}">
       <div class="row-thumb">
         ${m.questionImage ? `<img src="${m.questionImage}" alt="${esc(m.title)}" loading="lazy" />` : esc(m.subject)}
       </div>
@@ -376,7 +474,7 @@ function renderMistakeRowHtml(m) {
   `;
 }
 
-function bindMistakeRowEvents(root) {
+function bindMistakeRowEvents(root, { splitMode = false } = {}) {
   root.querySelectorAll('[data-star-id]').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -392,7 +490,13 @@ function bindMistakeRowEvents(root) {
   root.querySelectorAll('.mistake-row-card').forEach((card) => {
     card.addEventListener('click', () => {
       const item = state.mistakes.find((x) => x.id === card.dataset.id);
-      if (item) openDetailModal(item);
+      if (!item) return;
+      if (splitMode && state.tab === 'library') {
+        state.selectedMistakeId = item.id;
+        renderCurrentView();
+      } else {
+        openDetailModal(item);
+      }
     });
   });
 }
@@ -623,10 +727,38 @@ function renderSettingsView(container) {
       </div>
     </div>
 
+    <div class="card" style="margin-bottom: 14px;">
+      <div class="section-header" style="margin-top:0;">
+        <h3 class="section-title">AI 拍照识题设置（可选）</h3>
+        <span class="section-hint">填入自有 Key 即可自动 OCR + 生成解析</span>
+      </div>
+      <div class="form-group">
+        <label class="form-label">快捷平台预设</label>
+        <select class="form-select" id="setAiPreset">
+          <option value="">选择常用多模态模型预设...</option>
+          ${AI_PRESETS.map((p) => `<option value="${p.id}" ${s.aiModel === p.model ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">API Base URL</label>
+        <input class="form-input" id="setAiBaseUrl" value="${esc(s.aiBaseUrl || '')}" placeholder="https://open.bigmodel.cn/api/paas/v4" />
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="form-label">模型名称</label>
+          <input class="form-input" id="setAiModel" value="${esc(s.aiModel || '')}" placeholder="glm-4v-flash" />
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="form-label">API Key（仅存本机）</label>
+          <input class="form-input" type="password" id="setAiKey" value="${esc(s.aiApiKey || '')}" placeholder="sk-..." />
+        </div>
+      </div>
+    </div>
+
     <div class="card">
       <h3 class="section-title" style="margin-bottom: 10px;">数据备份与管理</h3>
       <div style="display: flex; flex-wrap: wrap; gap: 8px;">
-        <button class="btn btn-secondary" id="exportBackupBtn"><span class="icon-slot" data-icon="download"></span><span>导出备份</span></button>
+        <button class="btn btn-secondary" id="exportBackupBtn"><span class="icon-slot" data-icon="download"></span><span>${nativeMode ? '分享 / 导出备份' : '导出备份'}</span></button>
         <label class="btn btn-secondary" style="cursor: pointer;">
           <span class="icon-slot" data-icon="upload"></span><span>导入恢复</span>
           <input type="file" id="importBackupInput" accept="application/json" hidden />
@@ -729,13 +861,45 @@ function renderSettingsView(container) {
     renderCurrentView();
   });
 
+  // AI 配置保存
+  container.querySelector('#setAiPreset').addEventListener('change', async (e) => {
+    const preset = AI_PRESETS.find((p) => p.id === e.target.value);
+    if (!preset) return;
+    state.settings.aiBaseUrl = preset.baseUrl;
+    state.settings.aiModel = preset.model;
+    await db.saveSettings(state.settings);
+    showToast(`已切换为 ${preset.label}`);
+    renderCurrentView();
+  });
+  container.querySelector('#setAiBaseUrl').addEventListener('change', async (e) => {
+    state.settings.aiBaseUrl = e.target.value.trim();
+    await db.saveSettings(state.settings);
+    showToast('已保存 API 地址');
+  });
+  container.querySelector('#setAiModel').addEventListener('change', async (e) => {
+    state.settings.aiModel = e.target.value.trim();
+    await db.saveSettings(state.settings);
+    showToast('已保存模型名');
+  });
+  container.querySelector('#setAiKey').addEventListener('change', async (e) => {
+    state.settings.aiApiKey = e.target.value.trim();
+    await db.saveSettings(state.settings);
+    showToast('API Key 已安全保存在本机');
+  });
+
   container.querySelector('#exportBackupBtn').addEventListener('click', async () => {
     const data = await db.exportAll();
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const jsonStr = JSON.stringify(data, null, 2);
+    const filename = `奶蛙考研备份_${getDateKey()}.json`;
+    if (isNativeApp()) {
+      const shared = await nativeShareTextFile(filename, jsonStr, '奶蛙考研数据备份');
+      if (shared) return;
+    }
+    const blob = new Blob([jsonStr], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `奶蛙考研备份_${getDateKey()}.json`;
+    a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
     showToast('备份已导出');
@@ -804,11 +968,14 @@ function openCaptureModal(editingItem = null) {
             <div id="questionEditorWrap" ${questionDataUrl ? '' : 'hidden'}>
               <div class="editor-stage"><canvas id="questionEditorCanvas"></canvas></div>
               <div class="editor-toolbar">
+                <button type="button" class="tool-btn" id="toolCropBtn" title="拖拽框选裁剪出单道错题"><span class="icon-slot" data-icon="crop"></span><span>裁剪单题</span></button>
+                <button type="button" class="tool-btn active" id="toolConfirmCropBtn" hidden><span class="icon-slot" data-icon="check"></span><span>确认裁剪</span></button>
                 <button type="button" class="tool-btn" id="toolBrushBtn"><span class="icon-slot" data-icon="eraser"></span><span>涂白答案</span></button>
                 <input type="range" id="brushSizeRange" min="12" max="64" value="28" style="width: 68px; display: none;" />
                 <button type="button" class="tool-btn" id="toolEnhanceBtn"><span class="icon-slot" data-icon="wand"></span><span>扫描增强</span></button>
                 <button type="button" class="tool-btn" id="toolRotateBtn"><span class="icon-slot" data-icon="rotate"></span><span>旋转</span></button>
                 <button type="button" class="tool-btn" id="toolUndoBtn" disabled><span class="icon-slot" data-icon="undo"></span><span>撤销</span></button>
+                <button type="button" class="tool-btn tool-btn-ai" id="toolAiParseBtn" title="使用 AI 自动 OCR 提取题干并生成思路提示与解析"><span class="icon-slot" data-icon="sparkles"></span><span>AI 识题</span></button>
                 <button type="button" class="tool-btn" id="toolClearImgBtn" style="margin-left:auto;color:var(--rose);"><span class="icon-slot" data-icon="trash"></span><span>重拍</span></button>
               </div>
             </div>
@@ -886,11 +1053,16 @@ function openCaptureModal(editingItem = null) {
   const uploadZone = overlay.querySelector('#questionUploadZone');
   const editorWrap = overlay.querySelector('#questionEditorWrap');
   const toolBrushBtn = overlay.querySelector('#toolBrushBtn');
+  const toolCropBtn = overlay.querySelector('#toolCropBtn');
+  const toolConfirmCropBtn = overlay.querySelector('#toolConfirmCropBtn');
+  const toolAiParseBtn = overlay.querySelector('#toolAiParseBtn');
   const brushSizeRange = overlay.querySelector('#brushSizeRange');
   const toolUndoBtn = overlay.querySelector('#toolUndoBtn');
 
   editorCtrl = new ImageEditorController(canvas, () => {
     toolUndoBtn.disabled = !editorCtrl.canUndo();
+    toolCropBtn.classList.toggle('active', editorCtrl.cropMode);
+    toolConfirmCropBtn.hidden = !editorCtrl.hasValidCropSelection();
   });
   if (questionDataUrl) editorCtrl.loadDataUrl(questionDataUrl);
 
@@ -933,6 +1105,67 @@ function openCaptureModal(editingItem = null) {
     const sel = overlay.querySelector('#capSubject');
     sel.innerHTML = state.settings.subjects.map((sub) => `<option value="${esc(sub)}" ${sub === val ? 'selected' : ''}>${esc(sub)}</option>`).join('');
     showToast(`已新增科目：${val}`);
+  });
+
+  toolCropBtn.addEventListener('click', () => {
+    if (editorCtrl.cropMode) {
+      editorCtrl.cancelCrop();
+    } else {
+      toolBrushBtn.classList.remove('active');
+      brushSizeRange.style.display = 'none';
+      editorCtrl.startCrop();
+      showToast('在图片上拖拽框选要保留的单道错题，再点「确认裁剪」');
+    }
+  });
+  toolConfirmCropBtn.addEventListener('click', () => {
+    if (editorCtrl.applyCrop()) {
+      triggerHaptic('light');
+      showToast('已裁剪出单道错题');
+    }
+  });
+
+  // AI 拍照自动识题填表
+  toolAiParseBtn.addEventListener('click', async () => {
+    if (!state.settings.aiApiKey) {
+      showToast('请先在「我的 → AI 拍照识题设置」中填入 API Key');
+      return;
+    }
+    const origHtml = toolAiParseBtn.innerHTML;
+    toolAiParseBtn.disabled = true;
+    toolAiParseBtn.textContent = '识别中...';
+    try {
+      const imgUrl = editorCtrl.exportDataUrl(0.82);
+      const res = await analyzeMistakeImage({
+        imageDataUrl: imgUrl,
+        baseUrl: state.settings.aiBaseUrl,
+        apiKey: state.settings.aiApiKey,
+        model: state.settings.aiModel,
+        subjects: state.settings.subjects,
+        errorTags: state.settings.errorTags
+      });
+      if (res.title) overlay.querySelector('#capTitle').value = res.title;
+      if (res.questionText) overlay.querySelector('#capQuestionText').value = res.questionText;
+      if (res.hint) overlay.querySelector('#capHint').value = res.hint;
+      if (res.answerText) overlay.querySelector('#capAnswerText').value = res.answerText;
+      if (res.subject && state.settings.subjects.includes(res.subject)) {
+        overlay.querySelector('#capSubject').value = res.subject;
+      }
+      if (res.errorTags && res.errorTags.length > 0) {
+        res.errorTags.forEach((t) => {
+          if (state.settings.errorTags.includes(t)) selectedTags.add(t);
+        });
+        overlay.querySelectorAll('#capTagChips .sel-chip').forEach((btn) => {
+          btn.classList.toggle('active', selectedTags.has(btn.dataset.tag));
+        });
+      }
+      triggerHaptic('success');
+      showToast('✨ AI 识题完成，已自动填充题干、思路提示与解析！');
+    } catch (err) {
+      showToast(err.message || 'AI 识题失败');
+    } finally {
+      toolAiParseBtn.disabled = false;
+      toolAiParseBtn.innerHTML = origHtml;
+    }
   });
 
   toolBrushBtn.addEventListener('click', () => {
@@ -1225,49 +1458,76 @@ function renderReviewOverlay() {
         </button>
       </header>
 
-      <div class="review-body">
-        <div class="review-card-wrap">
-          <div class="review-question-card">
-            <div class="review-meta-row">
-              <div class="tag-row">
-                <span class="tag tag-primary">${esc(item.subject)}</span>
-                ${item.source ? `<span class="tag">${esc(item.source)}</span>` : ''}
-                ${(item.wrongCount || 0) >= 2 ? `<span class="tag tag-danger">错${item.wrongCount}次</span>` : ''}
+      <div class="review-split-container ${state.splitPadOpen ? 'split-active' : ''}" id="reviewSplitContainer">
+        <div class="review-split-left">
+          <div class="review-card-wrap">
+            <div class="review-question-card">
+              <div class="review-meta-row">
+                <div class="tag-row">
+                  <span class="tag tag-primary">${esc(item.subject)}</span>
+                  ${item.source ? `<span class="tag">${esc(item.source)}</span>` : ''}
+                  ${(item.wrongCount || 0) >= 2 ? `<span class="tag tag-danger">错${item.wrongCount}次</span>` : ''}
+                </div>
               </div>
+              ${item.title ? `<h2 style="font-size:17px;font-weight:700;margin-bottom:10px;">${esc(item.title)}</h2>` : ''}
+              ${
+                item.questionImage
+                  ? `<div class="review-img-frame" id="reviewQuestionImg">
+                      <img src="${item.questionImage}" alt="错题图" />
+                      <span class="zoom-hint"><span class="icon-slot" data-icon="zoom"></span>放大</span>
+                    </div>`
+                  : ''
+              }
+              ${item.questionText ? `<div class="review-text-block">${esc(item.questionText)}</div>` : ''}
             </div>
-            ${item.title ? `<h2 style="font-size:17px;font-weight:700;margin-bottom:10px;">${esc(item.title)}</h2>` : ''}
+
             ${
-              item.questionImage
-                ? `<div class="review-img-frame" id="reviewQuestionImg">
-                    <img src="${item.questionImage}" alt="错题图" />
-                    <span class="zoom-hint"><span class="icon-slot" data-icon="zoom"></span>放大</span>
+              s.hintShown && !s.revealed && item.hint
+                ? `<div class="hint-card">
+                    <div class="hint-title"><span class="icon-slot" data-icon="bulb" style="width:15px;height:15px;"></span>思路提示</div>
+                    <div style="font-size:14px;">${esc(item.hint)}</div>
                   </div>`
                 : ''
             }
-            ${item.questionText ? `<div class="review-text-block">${esc(item.questionText)}</div>` : ''}
+
+            ${
+              s.revealed
+                ? `<div class="answer-card">
+                    <div class="answer-header"><span class="icon-slot" data-icon="check"></span><span>标准解析</span></div>
+                    ${item.hint ? `<div style="font-size:13px;color:var(--primary);background:var(--primary-soft);padding:8px 12px;border-radius:10px;margin-bottom:10px;">💡 ${esc(item.hint)}</div>` : ''}
+                    ${(item.errorTags || []).length > 0 ? `<div class="tag-row" style="margin-bottom:10px;">${item.errorTags.map((t) => `<span class="tag tag-danger">${esc(t)}</span>`).join('')}</div>` : ''}
+                    ${item.answerImage ? `<div class="review-img-frame" id="reviewAnswerImg" style="margin-bottom:10px;"><img src="${item.answerImage}" alt="解析图" /></div>` : ''}
+                    <div class="review-text-block" style="margin-top:0;">${esc(item.answerText || '暂未录入文字解析。')}</div>
+                  </div>`
+                : ''
+            }
           </div>
-
-          ${
-            s.hintShown && !s.revealed && item.hint
-              ? `<div class="hint-card">
-                  <div class="hint-title"><span class="icon-slot" data-icon="bulb" style="width:15px;height:15px;"></span>思路提示</div>
-                  <div style="font-size:14px;">${esc(item.hint)}</div>
-                </div>`
-              : ''
-          }
-
-          ${
-            s.revealed
-              ? `<div class="answer-card">
-                  <div class="answer-header"><span class="icon-slot" data-icon="check"></span><span>标准解析</span></div>
-                  ${item.hint ? `<div style="font-size:13px;color:var(--primary);background:var(--primary-soft);padding:8px 12px;border-radius:10px;margin-bottom:10px;">💡 ${esc(item.hint)}</div>` : ''}
-                  ${(item.errorTags || []).length > 0 ? `<div class="tag-row" style="margin-bottom:10px;">${item.errorTags.map((t) => `<span class="tag tag-danger">${esc(t)}</span>`).join('')}</div>` : ''}
-                  ${item.answerImage ? `<div class="review-img-frame" id="reviewAnswerImg" style="margin-bottom:10px;"><img src="${item.answerImage}" alt="解析图" /></div>` : ''}
-                  <div class="review-text-block" style="margin-top:0;">${esc(item.answerText || '暂未录入文字解析。')}</div>
-                </div>`
-              : ''
-          }
         </div>
+
+        <!-- iPad 横屏常驻右侧 Apple Pencil 草稿纸 -->
+        <aside class="review-split-right" id="splitPadAside">
+          <div class="split-pad-toolbar">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <strong style="font-size:13px;">草稿演算</strong>
+              <div class="color-dots" id="splitColorDots">
+                <button class="color-dot active" data-color="#1C1917" style="background:#1C1917;" title="炭黑"></button>
+                <button class="color-dot" data-color="#2563EB" style="background:#2563EB;" title="宝蓝"></button>
+                <button class="color-dot" data-color="#DC2626" style="background:#DC2626;" title="朱红"></button>
+                <button class="color-dot" data-color="rgba(250,204,21,0.45)" style="background:#FACC15;" title="荧光高亮"></button>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <button class="tool-btn ${state.pencilOnly ? 'active' : ''}" id="splitPencilBtn" title="仅响应 Apple Pencil，手掌搭屏幕不误触">仅手写笔</button>
+              <button class="tool-btn" id="splitPaperBtn" title="切换点阵/横线/空白纸">切换纸张</button>
+              <button class="tool-btn" id="splitEraserBtn">橡皮</button>
+              <button class="tool-btn" id="splitUndoBtn" disabled>撤销</button>
+              <button class="tool-btn" id="splitClearBtn">清空</button>
+            </div>
+          </div>
+          <div class="split-pad-stage ${state.padPaper}" id="splitPadStage">
+            <canvas id="splitPadCanvas"></canvas>
+          </div>
+        </aside>
       </div>
 
       <footer class="review-footer">
@@ -1325,7 +1585,61 @@ function renderReviewOverlay() {
     await reloadData();
     renderCurrentView();
   });
-  overlay.querySelector('#openScratchpadBtn').addEventListener('click', () => openScratchpadDrawer());
+  overlay.querySelector('#openScratchpadBtn').addEventListener('click', () => {
+    if (isWideScreen()) {
+      state.splitPadOpen = !state.splitPadOpen;
+      const box = overlay.querySelector('#reviewSplitContainer');
+      box.classList.toggle('split-active', state.splitPadOpen);
+      if (state.splitPadOpen && state.splitPadCtrl) {
+        requestAnimationFrame(() => state.splitPadCtrl.resize());
+      }
+    } else {
+      openScratchpadDrawer();
+    }
+  });
+
+  // 初始化 iPad 横屏右侧常驻 Apple Pencil 草稿纸
+  const splitCanvas = overlay.querySelector('#splitPadCanvas');
+  if (splitCanvas && isWideScreen()) {
+    const undoBtn = overlay.querySelector('#splitUndoBtn');
+    const pad = new ScratchpadController(splitCanvas, () => {
+      if (undoBtn) undoBtn.disabled = !pad.canUndo();
+    });
+    pad.setPencilOnly(state.pencilOnly);
+    state.splitPadCtrl = pad;
+    requestAnimationFrame(() => pad.resize());
+
+    const eraserBtn = overlay.querySelector('#splitEraserBtn');
+    overlay.querySelectorAll('#splitColorDots .color-dot').forEach((dot) => {
+      dot.addEventListener('click', () => {
+        overlay.querySelectorAll('#splitColorDots .color-dot').forEach((d) => d.classList.remove('active'));
+        dot.classList.add('active');
+        eraserBtn.classList.remove('active');
+        pad.setColor(dot.dataset.color);
+      });
+    });
+    const pencilBtn = overlay.querySelector('#splitPencilBtn');
+    pencilBtn.addEventListener('click', () => {
+      state.pencilOnly = !state.pencilOnly;
+      pad.setPencilOnly(state.pencilOnly);
+      pencilBtn.classList.toggle('active', state.pencilOnly);
+      showToast(state.pencilOnly ? '已开启防手掌误触（仅手写笔可写）' : '已允许手指与手写笔书写');
+    });
+    const paperModes = ['paper-dot', 'paper-line', 'paper-blank'];
+    overlay.querySelector('#splitPaperBtn').addEventListener('click', () => {
+      const stage = overlay.querySelector('#splitPadStage');
+      stage.classList.remove(state.padPaper);
+      state.padPaper = paperModes[(paperModes.indexOf(state.padPaper) + 1) % paperModes.length];
+      stage.classList.add(state.padPaper);
+    });
+    eraserBtn.addEventListener('click', () => {
+      const next = !pad.isEraser;
+      pad.setEraser(next);
+      eraserBtn.classList.toggle('active', next);
+    });
+    undoBtn.addEventListener('click', () => pad.undo());
+    overlay.querySelector('#splitClearBtn').addEventListener('click', () => pad.clear());
+  }
   overlay.querySelector('#reviewStarBtn').addEventListener('click', async () => {
     item.starred = !item.starred;
     const saved = await db.getMistake(item.id);
@@ -1375,10 +1689,14 @@ function renderReviewOverlay() {
       s.stats[rating] += 1;
       if (rating === 'again') {
         s.queue.push({ ...updated });
+        triggerHaptic('warning');
         showToast('已排入本轮末尾再刷一次');
       } else if (updated.status === 'mastered' && latest.status !== 'mastered') {
         s.stats.masteredNow += 1;
+        triggerHaptic('success');
         showToast('成功斩题！🐸✨');
+      } else {
+        triggerHaptic('light');
       }
 
       s.index += 1;
@@ -1527,9 +1845,100 @@ function openLightbox(src) {
   if (!src) return;
   const lb = document.createElement('div');
   lb.className = 'lightbox';
-  lb.innerHTML = `<img src="${src}" alt="全屏查看" />`;
-  lb.addEventListener('click', () => lb.remove());
+  lb.id = 'activeLightbox';
+  lb.innerHTML = `
+    <div class="lightbox-bar">
+      <span>双指捏合或双击缩放 · 拖动查看细节</span>
+      <div style="display:flex;gap:8px;">
+        <button class="tool-btn" id="lbResetBtn" style="background:rgba(255,255,255,0.16);color:#fff;border:none;">100%</button>
+        <button class="tool-btn" id="lbCloseBtn" style="background:rgba(255,255,255,0.22);color:#fff;border:none;">关闭</button>
+      </div>
+    </div>
+    <div class="lightbox-stage" id="lbStage">
+      <img src="${src}" id="lbImg" alt="全屏查看" />
+    </div>
+  `;
   document.body.appendChild(lb);
+
+  const stage = lb.querySelector('#lbStage');
+  const img = lb.querySelector('#lbImg');
+  let scale = 1;
+  let tx = 0;
+  let ty = 0;
+  const pointers = new Map();
+  let startDist = 0;
+  let startScale = 1;
+  let dragStart = null;
+  let lastTap = 0;
+
+  const applyTransform = () => {
+    scale = Math.max(1, Math.min(4.5, scale));
+    if (scale === 1) {
+      tx = 0;
+      ty = 0;
+    }
+    img.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+  };
+
+  stage.addEventListener('pointerdown', (e) => {
+    stage.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointers.size === 1) {
+      const now = Date.now();
+      if (now - lastTap < 280) {
+        scale = scale > 1.2 ? 1 : 2.2;
+        tx = 0;
+        ty = 0;
+        applyTransform();
+      }
+      lastTap = now;
+      dragStart = { x: e.clientX - tx, y: e.clientY - ty };
+    } else if (pointers.size === 2) {
+      const [p1, p2] = [...pointers.values()];
+      startDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      startScale = scale;
+      dragStart = null;
+    }
+  });
+
+  stage.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointers.size === 2 && startDist > 0) {
+      const [p1, p2] = [...pointers.values()];
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      scale = startScale * (dist / startDist);
+      applyTransform();
+    } else if (pointers.size === 1 && dragStart && scale > 1) {
+      tx = e.clientX - dragStart.x;
+      ty = e.clientY - dragStart.y;
+      applyTransform();
+    }
+  });
+
+  const endPtr = (e) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) startDist = 0;
+    if (pointers.size === 0) dragStart = null;
+  };
+  stage.addEventListener('pointerup', endPtr);
+  stage.addEventListener('pointercancel', endPtr);
+
+  stage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    scale += e.deltaY < 0 ? 0.22 : -0.22;
+    applyTransform();
+  }, { passive: false });
+
+  lb.querySelector('#lbResetBtn').addEventListener('click', () => {
+    scale = 1;
+    tx = 0;
+    ty = 0;
+    applyTransform();
+  });
+  lb.querySelector('#lbCloseBtn').addEventListener('click', () => lb.remove());
 }
 
 /* ==================== 9. 开屏动画与启动 ==================== */
@@ -1581,8 +1990,57 @@ async function bootstrap() {
     });
   }
 
+  // 注册安卓系统物理/手势返回键层级拦截（绝不误退 App）
+  let lastBackPress = 0;
+  registerAndroidBackHandler(() => {
+    // 1. 优先关闭全屏缩放看图
+    const lb = document.getElementById('activeLightbox');
+    if (lb) {
+      lb.remove();
+      return true;
+    }
+    // 2. 优先关闭草稿纸抽屉或番茄钟弹窗
+    const drawer = document.querySelector('.scratchpad-drawer');
+    if (drawer) {
+      drawer.remove();
+      return true;
+    }
+    const extraModal = document.querySelector('body > .modal-backdrop');
+    if (extraModal) {
+      extraModal.remove();
+      return true;
+    }
+    // 3. 关闭拍题/详情弹窗或退出沉浸刷题
+    const overlay = document.getElementById('overlayRoot');
+    if (overlay && overlay.innerHTML.trim() !== '') {
+      clearReviewTimer();
+      state.session = null;
+      overlay.innerHTML = '';
+      reloadData().then(() => renderCurrentView());
+      return true;
+    }
+    // 4. 若不在首页，先切回首页
+    if (state.tab !== 'today') {
+      switchTab('today');
+      return true;
+    }
+    // 5. 已在首页：2 秒内连按两次才退出
+    const now = Date.now();
+    if (now - lastBackPress < 2000) {
+      return false;
+    }
+    lastBackPress = now;
+    showToast('再按一次退出奶蛙考研');
+    return true;
+  });
+
   renderCurrentView();
   playSplashTransition();
+
+  // 在 iPad Safari / 网页版中注册离线缓存 Service Worker（原生安卓 APK 内自动跳过）
+  if (!isNativeApp() && 'serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
 }
 
 bootstrap();

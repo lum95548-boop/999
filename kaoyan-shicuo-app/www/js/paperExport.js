@@ -1,4 +1,5 @@
-// 一键生成 A4 空白考研错题重刷卷（支持直接打印或另存为 PDF）
+// 一键生成 A4 空白考研错题重刷卷（支持直接打印 / 另存 PDF / 安卓原生一键分享）
+import { isNativeApp, nativeShareTextFile } from './nativeBridge.js';
 
 function esc(str = '') {
   return String(str)
@@ -8,20 +9,26 @@ function esc(str = '') {
     .replace(/"/g, '&quot;');
 }
 
-export function openPrintablePaperModal(mistakes, title = '奶蛙考研 · 专项重刷卷') {
+export async function openPrintablePaperModal(mistakes, title = '奶蛙考研 · 专项重刷卷') {
   if (!mistakes || mistakes.length === 0) return;
 
   const today = new Date();
   const dateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const html = buildPaperHtml(mistakes, title, dateStr);
+
+  // 在安卓原生 App 中直接调起系统分享（可一键发微信/发电脑打开打印）
+  if (isNativeApp()) {
+    const shared = await nativeShareTextFile(`奶蛙考研重刷卷_${dateStr}.html`, html, title);
+    if (shared) return;
+  }
 
   const win = window.open('', '_blank');
   if (!win) {
-    // 在原生 WebView 无法弹新窗口时，直接在当前页渲染打印预览层
     renderInlinePrintPreview(mistakes, title, dateStr);
     return;
   }
 
-  win.document.write(buildPaperHtml(mistakes, title, dateStr));
+  win.document.write(html);
   win.document.close();
 }
 
