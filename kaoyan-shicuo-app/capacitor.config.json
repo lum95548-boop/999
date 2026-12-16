@@ -1,0 +1,20 @@
+{
+  "appId": "com.kaoyan.shicuo",
+  "appName": "考研拾错",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#F6F7FB"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_icon_config_sample",
+      "iconColor": "#4F46E5"
+    },
+    "StatusBar": {
+      "style": "LIGHT",
+      "backgroundColor": "#4F46E5"
+    }
+  }
+}

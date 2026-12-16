@@ -1,0 +1,20 @@
+{
+  "name": "kaoyan-shicuo-app",
+  "version": "1.0.0",
+  "description": "考研拾错 · 专为考研打造的独立原生错题重刷 App",
+  "private": true,
+  "scripts": {
+    "cap:init-android": "npx cap add android",
+    "cap:sync": "npx cap sync android",
+    "preview": "python start_app.py"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/core": "^6.1.2",
+    "@capacitor/local-notifications": "^6.1.1",
+    "@capacitor/status-bar": "^6.0.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.2"
+  }
+}
