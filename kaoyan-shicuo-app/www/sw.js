@@ -1,5 +1,5 @@
 // 奶蛙考研 · iPadOS / PWA 离线缓存 Service Worker
-const CACHE_NAME = 'naiwa-kaoyan-v3';
+const CACHE_NAME = 'naiwa-kaoyan-v6';
 const CORE_ASSETS = [
   './',
   './index.html',

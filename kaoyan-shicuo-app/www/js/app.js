@@ -23,7 +23,7 @@ import {
   syncNativeStatusBar,
   triggerHaptic
 } from './nativeBridge.js';
-import { AI_PRESETS, analyzeMistakeImage } from './aiVision.js';
+import { AI_PRESETS, generateMistakeExplanation } from './aiVision.js';
 
 const PUSH_MODES = [
   { id: 'smart', label: '智能推荐', icon: 'sparkles', desc: '按遗忘曲线与真题权重智能排序' },
@@ -44,6 +44,8 @@ const state = {
   libSubject: 'all',
   libStatus: 'all',
   selectedMistakeId: null,
+  lastSubject: '',
+  lastSource: '',
   splitPadOpen: true,
   padPaper: 'paper-dot',
   pencilOnly: false,
@@ -422,9 +424,12 @@ function renderInlineDetailHtml(item) {
         : ''
     }
     <div class="answer-card" style="box-shadow:none;">
-      <div class="answer-header"><span class="icon-slot" data-icon="check"></span><span>完整解析</span></div>
+      <div class="answer-header" style="justify-content:space-between;">
+        <span style="display:inline-flex;align-items:center;gap:6px;"><span class="icon-slot" data-icon="check"></span><span>完整解析</span></span>
+        ${item.questionImage ? `<button class="tool-btn tool-btn-ai" data-inline-ai style="padding:4px 10px;font-size:11px;">✨ ${item.answerText ? 'AI 重生解析' : 'AI 补全解析'}</button>` : ''}
+      </div>
       ${item.answerImage ? `<img src="${item.answerImage}" data-inline-aimg style="border-radius:10px;margin-bottom:10px;cursor:zoom-in;" />` : ''}
-      <div class="review-text-block" style="margin-top:0;">${esc(item.answerText || '暂未录入文字解析。')}</div>
+      <div class="review-text-block" style="margin-top:0;">${esc(item.answerText || '暂未录入文字解析，可点击右上角「✨ AI 补全解析」一键生成。')}</div>
     </div>
     <div style="margin-top:14px;display:flex;justify-content:flex-end;">
       <button class="btn btn-danger" data-inline-del style="padding:7px 12px;font-size:12px;">删除此题</button>
@@ -437,6 +442,12 @@ function bindInlineDetailEvents(pane, item) {
   pane.querySelector('[data-inline-aimg]')?.addEventListener('click', () => openLightbox(item.answerImage));
   pane.querySelector('[data-inline-edit]')?.addEventListener('click', () => openCaptureModal(item));
   pane.querySelector('[data-inline-review]')?.addEventListener('click', () => startReviewSession([item], { timed: false }));
+  pane.querySelector('[data-inline-ai]')?.addEventListener('click', async (e) => {
+    await runQuickAiExplain(item, e.currentTarget, async () => {
+      await reloadData();
+      renderCurrentView();
+    });
+  });
   pane.querySelector('[data-inline-del]')?.addEventListener('click', async () => {
     if (!confirm('确定要删除这道错题吗？')) return;
     await db.deleteMistake(item.id);
@@ -444,6 +455,40 @@ function bindInlineDetailEvents(pane, item) {
     showToast('已删除');
     renderCurrentView();
   });
+}
+
+async function runQuickAiExplain(item, btnEl, onUpdated) {
+  if (!state.settings.aiApiKey) {
+    showToast('请先在「我的 → AI 解析设置」中填入 API Key');
+    return;
+  }
+  if (!item.questionImage) {
+    showToast('该题没有题目照片，无法识图生成解析');
+    return;
+  }
+  const origText = btnEl.textContent;
+  btnEl.disabled = true;
+  btnEl.textContent = '生成中...';
+  try {
+    const explanation = await generateMistakeExplanation({
+      imageDataUrl: item.questionImage,
+      baseUrl: state.settings.aiBaseUrl,
+      apiKey: state.settings.aiApiKey,
+      model: state.settings.aiModel
+    });
+    const latest = (await db.getMistake(item.id)) || item;
+    latest.answerText = explanation;
+    item.answerText = explanation;
+    await db.saveMistake(latest);
+    triggerHaptic('success');
+    showToast('✨ AI 解析已生成并保存！');
+    if (onUpdated) await onUpdated(latest);
+  } catch (err) {
+    showToast(err.message || 'AI 生成解析失败');
+  } finally {
+    btnEl.disabled = false;
+    btnEl.textContent = origText;
+  }
 }
 
 function renderMistakeRowHtml(m, isSelected = false) {
@@ -683,6 +728,30 @@ function renderSettingsView(container) {
       </div>
     </div>
 
+    <!-- 自定义习题册 / 题源：支持自由添加与删除 -->
+    <div class="card" style="margin-bottom: 14px;">
+      <div class="section-header" style="margin-top:0;">
+        <h3 class="section-title">习题册 / 题源管理</h3>
+        <span class="section-hint">点击 × 可删除题源</span>
+      </div>
+      <div class="selectable-chips" style="margin-bottom: 12px;" id="sourceManageList">
+        ${(s.sources || [])
+          .map(
+            (src) => `
+          <span class="subject-chip-item">
+            <span>${esc(src)}</span>
+            <button type="button" class="subject-del-btn" data-del-source="${esc(src)}" title="删除题源">×</button>
+          </span>
+        `
+          )
+          .join('')}
+      </div>
+      <div style="display: flex; gap: 8px;">
+        <input class="form-input" id="newSourceInput" placeholder="添加习题册（如：张宇1000、李林880、王道408、黄皮书）" />
+        <button class="btn btn-primary" id="addSourceBtn" style="white-space: nowrap;">添加</button>
+      </div>
+    </div>
+
     <div class="card" style="margin-bottom: 14px;">
       <div class="setting-item">
         <div>
@@ -729,8 +798,8 @@ function renderSettingsView(container) {
 
     <div class="card" style="margin-bottom: 14px;">
       <div class="section-header" style="margin-top:0;">
-        <h3 class="section-title">AI 拍照识题设置（可选）</h3>
-        <span class="section-hint">填入自有 Key 即可自动 OCR + 生成解析</span>
+        <h3 class="section-title">AI 解析设置（可选）</h3>
+        <span class="section-hint">填入自有 Key，拍题一键生成标准解析</span>
       </div>
       <div class="form-group">
         <label class="form-label">快捷平台预设</label>
@@ -833,6 +902,40 @@ function renderSettingsView(container) {
   container.querySelector('#addSubjectBtn').addEventListener('click', doAddSubject);
   container.querySelector('#newSubjectInput').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') doAddSubject();
+  });
+
+  // 自定义删除习题册 / 题源
+  container.querySelectorAll('[data-del-source]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const src = btn.dataset.delSource;
+      if ((state.settings.sources || []).length <= 1) {
+        return showToast('至少保留 1 个习题册/题源哦');
+      }
+      const usedCount = state.mistakes.filter((m) => m.source === src).length;
+      if (usedCount > 0 && !confirm(`「${src}」下已有 ${usedCount} 道错题，删除该题源标签不会删掉已有错题，确认删除吗？`)) {
+        return;
+      }
+      state.settings.sources = state.settings.sources.filter((x) => x !== src);
+      await db.saveSettings(state.settings);
+      showToast(`已删除题源：${src}`);
+      renderCurrentView();
+    });
+  });
+
+  // 自定义添加习题册 / 题源
+  const doAddSource = async () => {
+    const input = container.querySelector('#newSourceInput');
+    const val = input.value.trim();
+    if (!val) return;
+    if ((state.settings.sources || []).includes(val)) return showToast('该题源已存在');
+    state.settings.sources = [...(state.settings.sources || []), val];
+    await db.saveSettings(state.settings);
+    showToast(`已添加习题册：${val}`);
+    renderCurrentView();
+  };
+  container.querySelector('#addSourceBtn').addEventListener('click', doAddSource);
+  container.querySelector('#newSourceInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') doAddSource();
   });
 
   container.querySelector('#setReminderSwitch').addEventListener('click', async () => {
@@ -941,6 +1044,14 @@ function openCaptureModal(editingItem = null) {
   let difficulty = editingItem?.difficulty || 3;
   let editorCtrl = null;
 
+  const defaultSubject =
+    editingItem?.subject ||
+    (state.lastSubject && state.settings.subjects.includes(state.lastSubject) ? state.lastSubject : state.settings.subjects[0]);
+  const defaultSource =
+    editingItem?.source ||
+    (state.lastSource && (state.settings.sources || []).includes(state.lastSource) ? state.lastSource : (state.settings.sources || [])[0] || '');
+  const hasMoreFilled = Boolean(editingItem?.hint || editingItem?.questionText || editingItem?.answerImage);
+
   overlay.innerHTML = `
     <div class="modal-backdrop" id="captureBackdrop">
       <div class="modal-sheet">
@@ -952,7 +1063,7 @@ function openCaptureModal(editingItem = null) {
           <div class="form-group">
             <div id="questionUploadZone" class="capture-dropzone" ${questionDataUrl ? 'hidden' : ''}>
               <div style="font-size: 28px; margin-bottom: 4px;">📷</div>
-              <div style="font-weight: 700; font-size: 14px;">拍下错题，支持扫描去灰 & 涂白原答案</div>
+              <div style="font-weight: 700; font-size: 14px;">拍下错题，支持裁剪单题 & 扫描去灰 & 涂白</div>
               <div class="capture-btn-row">
                 <label class="btn btn-primary" style="cursor: pointer;">
                   <span class="icon-slot" data-icon="camera"></span><span>拍照上传</span>
@@ -975,7 +1086,7 @@ function openCaptureModal(editingItem = null) {
                 <button type="button" class="tool-btn" id="toolEnhanceBtn"><span class="icon-slot" data-icon="wand"></span><span>扫描增强</span></button>
                 <button type="button" class="tool-btn" id="toolRotateBtn"><span class="icon-slot" data-icon="rotate"></span><span>旋转</span></button>
                 <button type="button" class="tool-btn" id="toolUndoBtn" disabled><span class="icon-slot" data-icon="undo"></span><span>撤销</span></button>
-                <button type="button" class="tool-btn tool-btn-ai" id="toolAiParseBtn" title="使用 AI 自动 OCR 提取题干并生成思路提示与解析"><span class="icon-slot" data-icon="sparkles"></span><span>AI 识题</span></button>
+                <button type="button" class="tool-btn tool-btn-ai" id="toolAiParseBtn" title="使用 AI 根据当前错题图直接生成标准解析"><span class="icon-slot" data-icon="sparkles"></span><span>AI 生成解析</span></button>
                 <button type="button" class="tool-btn" id="toolClearImgBtn" style="margin-left:auto;color:var(--rose);"><span class="icon-slot" data-icon="trash"></span><span>重拍</span></button>
               </div>
             </div>
@@ -986,61 +1097,72 @@ function openCaptureModal(editingItem = null) {
               <label class="form-label">所属科目</label>
               <div style="display:flex;gap:6px;">
                 <select class="form-select" id="capSubject">
-                  ${state.settings.subjects.map((sub) => `<option value="${esc(sub)}" ${(editingItem?.subject || state.settings.subjects[0]) === sub ? 'selected' : ''}>${esc(sub)}</option>`).join('')}
+                  ${state.settings.subjects.map((sub) => `<option value="${esc(sub)}" ${defaultSubject === sub ? 'selected' : ''}>${esc(sub)}</option>`).join('')}
                 </select>
                 <button type="button" class="btn btn-secondary" id="quickAddSubBtn" style="padding:0 11px;" title="快速添加新科目">+</button>
               </div>
             </div>
             <div class="form-group">
-              <label class="form-label">题目来源</label>
-              <select class="form-select" id="capSource">
-                ${state.settings.sources.map((src) => `<option value="${esc(src)}" ${(editingItem?.source || '历年真题') === src ? 'selected' : ''}>${esc(src)}</option>`).join('')}
-              </select>
+              <label class="form-label">题目来源 / 习题册</label>
+              <div style="display:flex;gap:6px;">
+                <select class="form-select" id="capSource">
+                  ${(state.settings.sources || []).map((src) => `<option value="${esc(src)}" ${defaultSource === src ? 'selected' : ''}>${esc(src)}</option>`).join('')}
+                </select>
+                <button type="button" class="btn btn-secondary" id="quickAddSourceBtn" style="padding:0 11px;" title="快速添加新习题册">+</button>
+              </div>
             </div>
           </div>
 
           <div class="form-group">
-            <label class="form-label">题目标题 / 核心考点</label>
-            <input class="form-input" id="capTitle" placeholder="例如：高数泰勒展开求参数 / 英语阅读细节定位" value="${esc(editingItem?.title || '')}" />
+            <label class="form-label">题目标题 / 考点（选填）</label>
+            <input class="form-input" id="capTitle" placeholder="如：高数泰勒展开 / 线代秩1特征值" value="${esc(editingItem?.title || '')}" />
           </div>
 
           <div class="form-group">
-            <label class="form-label">💡 一句话思路提示（选填，刷题卡壳时先点开它）</label>
-            <input class="form-input" id="capHint" placeholder="写一句点醒自己的解题钥匙..." value="${esc(editingItem?.hint || '')}" />
-          </div>
-
-          <div class="form-group">
-            <label class="form-label">失分错因</label>
+            <label class="form-label">失分错因（选填）</label>
             <div class="selectable-chips" id="capTagChips">
               ${state.settings.errorTags.map((t) => `<button type="button" class="sel-chip ${selectedTags.has(t) ? 'active' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}
             </div>
           </div>
 
           <div class="form-group">
-            <label class="form-label">文字题干补充（无图时必填）</label>
-            <textarea class="form-textarea" id="capQuestionText" placeholder="也可粘贴文字题干...">${esc(editingItem?.questionText || '')}</textarea>
+            <label class="form-label">标准解析（可点上方「✨ AI 生成解析」自动填入）</label>
+            <textarea class="form-textarea" id="capAnswerText" placeholder="记录标准解法与避坑提醒，刷题时默认隐藏...">${esc(editingItem?.answerText || '')}</textarea>
           </div>
 
-          <div class="form-group">
-            <label class="form-label">答案与反思解析（刷题时默认隐藏）</label>
-            <textarea class="form-textarea" id="capAnswerText" placeholder="记录标准解法与避坑提醒...">${esc(editingItem?.answerText || '')}</textarea>
-          </div>
-
-          <div class="form-group" style="margin-bottom:0;">
-            <label class="form-label">解析参考图（可选）</label>
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-              <label class="btn btn-secondary" style="cursor:pointer;padding:8px 14px;font-size:13px;">
-                <span class="icon-slot" data-icon="image"></span>
-                <span>${answerDataUrl ? '更换解析图' : '上传解析图'}</span>
-                <input type="file" id="answerImgInput" accept="image/*" hidden />
-              </label>
-              <button type="button" class="btn btn-danger" id="removeAnswerImgBtn" style="padding:8px 12px;font-size:13px;" ${answerDataUrl ? '' : 'hidden'}>移除</button>
+          <!-- 极简折叠次要选填项，让手机一屏完成拍题 -->
+          <details class="more-fields" ${hasMoreFilled ? 'open' : ''}>
+            <summary>
+              <span>展开更多选填项（思路提示 / 文字题干 / 解析图）</span>
+              <span>▾</span>
+            </summary>
+            <div class="form-group">
+              <label class="form-label">💡 一句话思路提示（刷题卡壳时先点开它）</label>
+              <input class="form-input" id="capHint" placeholder="写一句点醒自己的解题钥匙..." value="${esc(editingItem?.hint || '')}" />
             </div>
-            <img id="answerImgPreview" src="${answerDataUrl}" style="margin-top:10px;max-height:170px;border-radius:10px;border:1px solid var(--border);${answerDataUrl ? '' : 'display:none;'}" />
-          </div>
+
+            <div class="form-group">
+              <label class="form-label">文字题干补充（无照片时必填）</label>
+              <textarea class="form-textarea" id="capQuestionText" placeholder="也可粘贴文字题干...">${esc(editingItem?.questionText || '')}</textarea>
+            </div>
+
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="form-label">解析参考图（可选）</label>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <label class="btn btn-secondary" style="cursor:pointer;padding:8px 14px;font-size:13px;">
+                  <span class="icon-slot" data-icon="image"></span>
+                  <span>${answerDataUrl ? '更换解析图' : '上传解析图'}</span>
+                  <input type="file" id="answerImgInput" accept="image/*" hidden />
+                </label>
+                <button type="button" class="btn btn-danger" id="removeAnswerImgBtn" style="padding:8px 12px;font-size:13px;" ${answerDataUrl ? '' : 'hidden'}>移除</button>
+              </div>
+              <img id="answerImgPreview" src="${answerDataUrl}" style="margin-top:10px;max-height:170px;border-radius:10px;border:1px solid var(--border);${answerDataUrl ? '' : 'display:none;'}" />
+            </div>
+          </details>
         </div>
         <div class="modal-footer">
           <button class="btn btn-secondary" id="cancelCaptureBtn">取消</button>
+          ${!isEdit ? `<button class="btn btn-secondary" id="saveAndNextBtn">保存并录下一题</button>` : ''}
           <button class="btn btn-primary" id="saveCaptureBtn">${isEdit ? '保存修改' : '保存错题'}</button>
         </div>
       </div>
@@ -1107,6 +1229,20 @@ function openCaptureModal(editingItem = null) {
     showToast(`已新增科目：${val}`);
   });
 
+  // 快捷新增习题册 / 题源
+  overlay.querySelector('#quickAddSourceBtn').addEventListener('click', async () => {
+    const name = prompt('输入新习题册/题源名称（如：张宇1000、李林880、王道408）：');
+    const val = (name || '').trim();
+    if (!val) return;
+    if (!state.settings.sources.includes(val)) {
+      state.settings.sources.push(val);
+      await db.saveSettings(state.settings);
+    }
+    const sel = overlay.querySelector('#capSource');
+    sel.innerHTML = state.settings.sources.map((src) => `<option value="${esc(src)}" ${src === val ? 'selected' : ''}>${esc(src)}</option>`).join('');
+    showToast(`已新增习题册：${val}`);
+  });
+
   toolCropBtn.addEventListener('click', () => {
     if (editorCtrl.cropMode) {
       editorCtrl.cancelCrop();
@@ -1114,7 +1250,7 @@ function openCaptureModal(editingItem = null) {
       toolBrushBtn.classList.remove('active');
       brushSizeRange.style.display = 'none';
       editorCtrl.startCrop();
-      showToast('在图片上拖拽框选要保留的单道错题，再点「确认裁剪」');
+      showToast('拖动四个角或四条边微调选框，框内可移动，完成后点「确认裁剪」');
     }
   });
   toolConfirmCropBtn.addEventListener('click', () => {
@@ -1124,44 +1260,30 @@ function openCaptureModal(editingItem = null) {
     }
   });
 
-  // AI 拍照自动识题填表
+  // AI 一键生成标准解析（仅填充解析框，不覆盖用户的标题/科目/标签）
   toolAiParseBtn.addEventListener('click', async () => {
     if (!state.settings.aiApiKey) {
-      showToast('请先在「我的 → AI 拍照识题设置」中填入 API Key');
+      showToast('请先在「我的 → AI 解析设置」中填入 API Key');
       return;
     }
     const origHtml = toolAiParseBtn.innerHTML;
     toolAiParseBtn.disabled = true;
-    toolAiParseBtn.textContent = '识别中...';
+    toolAiParseBtn.textContent = '生成解析中...';
     try {
       const imgUrl = editorCtrl.exportDataUrl(0.82);
-      const res = await analyzeMistakeImage({
+      const explanation = await generateMistakeExplanation({
         imageDataUrl: imgUrl,
         baseUrl: state.settings.aiBaseUrl,
         apiKey: state.settings.aiApiKey,
-        model: state.settings.aiModel,
-        subjects: state.settings.subjects,
-        errorTags: state.settings.errorTags
+        model: state.settings.aiModel
       });
-      if (res.title) overlay.querySelector('#capTitle').value = res.title;
-      if (res.questionText) overlay.querySelector('#capQuestionText').value = res.questionText;
-      if (res.hint) overlay.querySelector('#capHint').value = res.hint;
-      if (res.answerText) overlay.querySelector('#capAnswerText').value = res.answerText;
-      if (res.subject && state.settings.subjects.includes(res.subject)) {
-        overlay.querySelector('#capSubject').value = res.subject;
-      }
-      if (res.errorTags && res.errorTags.length > 0) {
-        res.errorTags.forEach((t) => {
-          if (state.settings.errorTags.includes(t)) selectedTags.add(t);
-        });
-        overlay.querySelectorAll('#capTagChips .sel-chip').forEach((btn) => {
-          btn.classList.toggle('active', selectedTags.has(btn.dataset.tag));
-        });
-      }
+      const ansEl = overlay.querySelector('#capAnswerText');
+      ansEl.value = explanation;
+      ansEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
       triggerHaptic('success');
-      showToast('✨ AI 识题完成，已自动填充题干、思路提示与解析！');
+      showToast('✨ AI 标准解析已生成并填入！');
     } catch (err) {
-      showToast(err.message || 'AI 识题失败');
+      showToast(err.message || 'AI 生成解析失败');
     } finally {
       toolAiParseBtn.disabled = false;
       toolAiParseBtn.innerHTML = origHtml;
@@ -1222,7 +1344,7 @@ function openCaptureModal(editingItem = null) {
   overlay.querySelector('#closeCaptureBtn').addEventListener('click', closeModal);
   overlay.querySelector('#cancelCaptureBtn').addEventListener('click', closeModal);
 
-  overlay.querySelector('#saveCaptureBtn').addEventListener('click', async () => {
+  const saveCurrentRecord = async (continueNext = false) => {
     const title = overlay.querySelector('#capTitle').value.trim();
     const hint = overlay.querySelector('#capHint').value.trim();
     const questionText = overlay.querySelector('#capQuestionText').value.trim();
@@ -1232,8 +1354,13 @@ function openCaptureModal(editingItem = null) {
     const finalQuestionImg = !editorWrap.hidden && canvas.width > 0 ? editorCtrl.exportDataUrl() : '';
 
     if (!finalQuestionImg && !questionText && !title) {
-      return showToast('请至少拍照上传或填写题目文字');
+      showToast('请至少拍照上传或填写题目文字');
+      return;
     }
+
+    // 记住本次选中的科目与习题册，连录下一题自动沿用
+    state.lastSubject = subject;
+    state.lastSource = source;
 
     const now = Date.now();
     const record = isEdit
@@ -1277,10 +1404,20 @@ function openCaptureModal(editingItem = null) {
 
     await db.saveMistake(record);
     await reloadData();
+    triggerHaptic('success');
     closeModal();
-    showToast(isEdit ? '错题已更新' : '已收录并加入今日重刷！');
     renderCurrentView();
-  });
+
+    if (continueNext) {
+      showToast('已保存！请继续拍下一题 📷');
+      openCaptureModal(null);
+    } else {
+      showToast(isEdit ? '错题已更新' : '已收录并加入今日重刷！');
+    }
+  };
+
+  overlay.querySelector('#saveCaptureBtn').addEventListener('click', () => saveCurrentRecord(false));
+  overlay.querySelector('#saveAndNextBtn')?.addEventListener('click', () => saveCurrentRecord(true));
 }
 
 /* ==================== 6. 错题详情弹窗 ==================== */
@@ -1323,9 +1460,12 @@ function openDetailModal(item) {
               : ''
           }
           <div class="answer-card" style="box-shadow:none;">
-            <div class="answer-header"><span class="icon-slot" data-icon="check"></span><span>完整解析</span></div>
+            <div class="answer-header" style="justify-content:space-between;">
+              <span style="display:inline-flex;align-items:center;gap:6px;"><span class="icon-slot" data-icon="check"></span><span>完整解析</span></span>
+              ${item.questionImage ? `<button class="tool-btn tool-btn-ai" id="detailAiExplainBtn" style="padding:4px 10px;font-size:11px;">✨ ${item.answerText ? 'AI 重生解析' : 'AI 补全解析'}</button>` : ''}
+            </div>
             ${item.answerImage ? `<img src="${item.answerImage}" id="detailAnswerImg" style="border-radius:10px;margin-bottom:10px;cursor:zoom-in;" />` : ''}
-            <div class="review-text-block" style="margin-top:0;">${esc(item.answerText || '暂未录入文字解析。')}</div>
+            <div class="review-text-block" style="margin-top:0;">${esc(item.answerText || '暂未录入文字解析，可点击右上角「✨ AI 补全解析」一键生成。')}</div>
           </div>
         </div>
         <div class="modal-footer" style="justify-content: space-between;">
@@ -1347,6 +1487,13 @@ function openDetailModal(item) {
   });
   overlay.querySelector('#detailQuestionImg')?.addEventListener('click', () => openLightbox(item.questionImage));
   overlay.querySelector('#detailAnswerImg')?.addEventListener('click', () => openLightbox(item.answerImage));
+  overlay.querySelector('#detailAiExplainBtn')?.addEventListener('click', async (e) => {
+    await runQuickAiExplain(item, e.currentTarget, async (updated) => {
+      await reloadData();
+      renderCurrentView();
+      openDetailModal(updated);
+    });
+  });
   overlay.querySelector('#editDetailBtn').addEventListener('click', () => {
     close();
     openCaptureModal(item);
@@ -1493,11 +1640,14 @@ function renderReviewOverlay() {
             ${
               s.revealed
                 ? `<div class="answer-card">
-                    <div class="answer-header"><span class="icon-slot" data-icon="check"></span><span>标准解析</span></div>
+                    <div class="answer-header" style="justify-content:space-between;">
+                      <span style="display:inline-flex;align-items:center;gap:6px;"><span class="icon-slot" data-icon="check"></span><span>标准解析</span></span>
+                      ${item.questionImage ? `<button class="tool-btn tool-btn-ai" id="reviewAiExplainBtn" style="padding:4px 10px;font-size:11px;">✨ ${item.answerText ? 'AI 重生解析' : 'AI 补全解析'}</button>` : ''}
+                    </div>
                     ${item.hint ? `<div style="font-size:13px;color:var(--primary);background:var(--primary-soft);padding:8px 12px;border-radius:10px;margin-bottom:10px;">💡 ${esc(item.hint)}</div>` : ''}
                     ${(item.errorTags || []).length > 0 ? `<div class="tag-row" style="margin-bottom:10px;">${item.errorTags.map((t) => `<span class="tag tag-danger">${esc(t)}</span>`).join('')}</div>` : ''}
                     ${item.answerImage ? `<div class="review-img-frame" id="reviewAnswerImg" style="margin-bottom:10px;"><img src="${item.answerImage}" alt="解析图" /></div>` : ''}
-                    <div class="review-text-block" style="margin-top:0;">${esc(item.answerText || '暂未录入文字解析。')}</div>
+                    <div class="review-text-block" style="margin-top:0;">${esc(item.answerText || '暂未录入文字解析，可点击右上角「✨ AI 补全解析」一键生成。')}</div>
                   </div>`
                 : ''
             }
@@ -1652,6 +1802,11 @@ function renderReviewOverlay() {
   });
   overlay.querySelector('#reviewQuestionImg')?.addEventListener('click', () => openLightbox(item.questionImage));
   overlay.querySelector('#reviewAnswerImg')?.addEventListener('click', () => openLightbox(item.answerImage));
+  overlay.querySelector('#reviewAiExplainBtn')?.addEventListener('click', async (e) => {
+    await runQuickAiExplain(item, e.currentTarget, async () => {
+      renderReviewOverlay();
+    });
+  });
   overlay.querySelector('#showHintBtn')?.addEventListener('click', () => {
     s.hintShown = true;
     renderReviewOverlay();

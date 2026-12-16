@@ -646,6 +646,10 @@ img { max-width: 100%; display: block; }
 .lightbox-stage img { max-width: 96vw; max-height: 86vh; object-fit: contain; border-radius: var(--radius-sm); transform-origin: center center; will-change: transform; user-select: none; -webkit-user-drag: none; }
 .tool-btn-ai { background: linear-gradient(135deg, #F59E0B, #EA8C00); border-color: transparent; color: #fff; }
 .tool-btn-ai:disabled { opacity: 0.6; }
+.more-fields { margin-top: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 10px 12px; background: var(--surface-subtle); }
+.more-fields summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text-secondary); list-style: none; display: flex; align-items: center; justify-content: space-between; }
+.more-fields summary::-webkit-details-marker { display: none; }
+.more-fields[open] summary { margin-bottom: 12px; color: var(--primary); }
 
 /* 统计图表 */
 .mini-stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 16px; }
