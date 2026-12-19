@@ -1,5 +1,5 @@
 // 奶蛙考研 · iPadOS / PWA 离线缓存 Service Worker
-const CACHE_NAME = 'naiwa-kaoyan-v6';
+const CACHE_NAME = 'naiwa-kaoyan-v7';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -15,6 +15,8 @@ const CORE_ASSETS = [
   './js/paperExport.js',
   './js/nativeBridge.js',
   './js/aiVision.js',
+  './js/flashcardData.js',
+  './js/flashcardUI.js',
   './icons/icon-192.png',
   './icons/icon-512.png'
 ];

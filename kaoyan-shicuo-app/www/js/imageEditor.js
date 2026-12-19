@@ -453,6 +453,43 @@ export class ImageEditorController {
     this.onChange();
   }
 
+  /**
+   * 一键去除红笔/蓝笔手写订正，保留黑色印刷题干
+   */
+  removeColorInk() {
+    if (this.cropMode) this.cancelCrop();
+    this._pushHistory();
+    const imgData = this.ctx.getImageData(0, 0, this.canvas.width, this.canvas.height);
+    const d = imgData.data;
+
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i];
+      const g = d[i + 1];
+      const b = d[i + 2];
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      const diff = maxC - minC;
+
+      // 识别明显偏红（红笔/粉红/橙红批注）或偏蓝（蓝笔/圆珠笔）的彩色笔迹
+      const isRedInk = r > 95 && r - g > 26 && r - b > 26;
+      const isBlueInk = b > 90 && b - r > 24 && b - g > 10;
+      const isStrongColor = diff > 42 && (r > g + 22 || b > r + 22);
+
+      if (isRedInk || isBlueInk || isStrongColor) {
+        d[i] = 255;
+        d[i + 1] = 255;
+        d[i + 2] = 255;
+      } else if (diff > 22 && (r - g > 18 || b - r > 18)) {
+        // 彩笔抗锯齿边缘柔和漂白，避免残留红蓝毛边
+        d[i] = Math.min(255, Math.round(r + (255 - r) * 0.78));
+        d[i + 1] = Math.min(255, Math.round(g + (255 - g) * 0.78));
+        d[i + 2] = Math.min(255, Math.round(b + (255 - b) * 0.78));
+      }
+    }
+    this.ctx.putImageData(imgData, 0, 0);
+    this.onChange();
+  }
+
   undo() {
     if (this.cropMode) {
       this.cancelCrop();

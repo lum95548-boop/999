@@ -1,24 +1,26 @@
-// 考研拾错 · 本地 IndexedDB 持久化存储层（完全离线，大容量存图）
+// 奶蛙考研 · 本地 IndexedDB 持久化存储层（v2：新增记忆闪卡表，完全兼容旧数据平滑升级）
 const DB_NAME = 'KaoyanShicuoDB';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export const DEFAULT_SETTINGS = {
   id: 'app_settings',
   examDate: '2027-12-19',
   targetSchool: '目标院校 · 考研一战成硕',
-  studyStage: '强化期', // 基础期 | 强化期 | 冲刺期
+  studyStage: '强化期',
   dailyLimit: 15,
-  strategy: 'balanced', // intensive | balanced | relaxed
+  strategy: 'balanced',
   darkMode: false,
   reminderEnabled: true,
   reminderTime: '20:30',
-  aiBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+  aiBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
   aiApiKey: '',
-  aiModel: 'glm-4v-flash',
+  aiModel: 'gemini-2.5-flash',
   subjects: ['考研数学', '考研英语', '考研政治', '408 / 专业课', '高等数学', '线性代数', '概率统计'],
   sources: ['历年真题', '1000题/880题', '660题', '肖1000/肖八/肖四', '模拟押题卷', '教材/网课例题'],
   errorTags: ['思路卡壳', '计算失误', '概念混淆', '公式遗忘', '题干陷阱', '长难句误读', '干扰项诱惑', '时间不够'],
-  initializedSample: false
+  cardDecks: ['高数/线代公式', '政治核心考点', '英语作文/句型', '408 / 专业课'],
+  initializedSample: false,
+  initializedFlashcards: false
 };
 
 class MistakeDB {
@@ -45,6 +47,12 @@ class MistakeDB {
         }
         if (!db.objectStoreNames.contains('settings')) {
           db.createObjectStore('settings', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('flashcards')) {
+          const cardStore = db.createObjectStore('flashcards', { keyPath: 'id' });
+          cardStore.createIndex('deck', 'deck', { unique: false });
+          cardStore.createIndex('nextReviewAt', 'nextReviewAt', { unique: false });
+          cardStore.createIndex('status', 'status', { unique: false });
         }
       };
       request.onsuccess = (e) => {
@@ -87,8 +95,35 @@ class MistakeDB {
     return this._tx('mistakes', 'readwrite', (s) => s.clear());
   }
 
+  // ===== 记忆闪卡 CRUD =====
+  async getAllFlashcards() {
+    const list = await this._tx('flashcards', 'readonly', (s) => s.getAll());
+    return list.sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  async getFlashcard(id) {
+    return this._tx('flashcards', 'readonly', (s) => s.get(id));
+  }
+
+  async saveFlashcard(card) {
+    return this._tx('flashcards', 'readwrite', (s) => s.put(card));
+  }
+
+  async deleteFlashcard(id) {
+    return this._tx('flashcards', 'readwrite', (s) => s.delete(id));
+  }
+
+  async clearAllFlashcards() {
+    return this._tx('flashcards', 'readwrite', (s) => s.clear());
+  }
+
+  // ===== 复习记录 =====
   async addReviewLog(log) {
     return this._tx('reviews', 'readwrite', (s) => s.put(log));
+  }
+
+  async deleteReviewLog(id) {
+    return this._tx('reviews', 'readwrite', (s) => s.delete(id));
   }
 
   async getAllReviews() {
@@ -99,6 +134,7 @@ class MistakeDB {
     return this._tx('reviews', 'readwrite', (s) => s.clear());
   }
 
+  // ===== 设置 =====
   async getSettings() {
     const res = await this._tx('settings', 'readonly', (s) => s.get('app_settings'));
     return { ...DEFAULT_SETTINGS, ...(res || {}) };
@@ -109,16 +145,18 @@ class MistakeDB {
   }
 
   async exportAll() {
-    const [mistakes, reviews, settings] = await Promise.all([
+    const [mistakes, flashcards, reviews, settings] = await Promise.all([
       this.getAllMistakes(),
+      this.getAllFlashcards(),
       this.getAllReviews(),
       this.getSettings()
     ]);
     return {
-      app: 'kaoyan-shicuo',
-      version: 2,
+      app: 'naiwa-kaoyan',
+      version: 3,
       exportedAt: new Date().toISOString(),
       mistakes,
+      flashcards,
       reviews,
       settings
     };
@@ -129,9 +167,15 @@ class MistakeDB {
       throw new Error('无效的备份文件格式');
     }
     await this.clearAllMistakes();
+    await this.clearAllFlashcards();
     await this.clearAllReviews();
     for (const m of data.mistakes) {
       await this.saveMistake(m);
+    }
+    if (Array.isArray(data.flashcards)) {
+      for (const c of data.flashcards) {
+        await this.saveFlashcard(c);
+      }
     }
     if (Array.isArray(data.reviews)) {
       for (const r of data.reviews) {

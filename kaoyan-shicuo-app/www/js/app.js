@@ -24,6 +24,8 @@ import {
   triggerHaptic
 } from './nativeBridge.js';
 import { AI_PRESETS, generateMistakeExplanation } from './aiVision.js';
+import { createSampleFlashcards } from './flashcardData.js';
+import { renderFlashcardsHomeSection } from './flashcardUI.js';
 
 const PUSH_MODES = [
   { id: 'smart', label: '智能推荐', icon: 'sparkles', desc: '按遗忘曲线与真题权重智能排序' },
@@ -36,10 +38,15 @@ const PUSH_MODES = [
 
 const state = {
   tab: 'today',
+  homeSubTab: 'mistakes', // 'mistakes' | 'flashcards'
   mistakes: [],
+  flashcards: [],
   reviews: [],
   settings: null,
   pushMode: 'smart',
+  fcDeck: 'all',
+  fcMode: 'due',
+  fcSession: null,
   libSearch: '',
   libSubject: 'all',
   libStatus: 'all',
@@ -106,6 +113,7 @@ function updateNavBadges() {
 
 async function reloadData() {
   state.mistakes = await db.getAllMistakes();
+  state.flashcards = await db.getAllFlashcards();
   state.reviews = await db.getAllReviews();
   state.settings = await db.getSettings();
   applyTheme(state.settings.darkMode);
@@ -144,6 +152,8 @@ function renderTodayView(container) {
     subject: 'all',
     limit: dailyGoal
   });
+  const fcDueCount = getDueCount(state.flashcards || []);
+  const mistakeDueCount = getDueCount(state.mistakes || []);
 
   const currentModeObj = PUSH_MODES.find((m) => m.id === state.pushMode) || PUSH_MODES[0];
   const progressPct = Math.min(100, Math.round((todayReviewed / Math.max(1, dailyGoal)) * 100));
@@ -174,6 +184,44 @@ function renderTodayView(container) {
       </div>
     </div>
 
+    <!-- 错题重刷 / 记忆闪卡 清爽分段切换 -->
+    <div class="home-segment" id="homeSegment">
+      <button class="home-seg-btn ${state.homeSubTab === 'mistakes' ? 'active' : ''}" data-subtab="mistakes">
+        <span>📝 错题重刷</span>
+        ${mistakeDueCount > 0 ? `<span class="seg-count">${mistakeDueCount}</span>` : ''}
+      </button>
+      <button class="home-seg-btn ${state.homeSubTab === 'flashcards' ? 'active' : ''}" data-subtab="flashcards">
+        <span>⚡ 记忆闪卡</span>
+        ${fcDueCount > 0 ? `<span class="seg-count">${fcDueCount}</span>` : ''}
+      </button>
+    </div>
+
+    <div id="homeSubMount"></div>
+  `;
+
+  container.querySelector('#goTargetSettings')?.addEventListener('click', () => switchTab('settings'));
+  container.querySelector('#openPomodoroBtn')?.addEventListener('click', () => openPomodoroModal());
+  container.querySelectorAll('#homeSegment .home-seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.homeSubTab = btn.dataset.subtab;
+      renderCurrentView();
+    });
+  });
+
+  const subMount = container.querySelector('#homeSubMount');
+
+  if (state.homeSubTab === 'flashcards') {
+    renderFlashcardsHomeSection(subMount, {
+      state,
+      showToast,
+      hydrateStaticIcons,
+      reloadData,
+      renderCurrentView
+    });
+    return;
+  }
+
+  subMount.innerHTML = `
     <!-- 核心行动主卡 -->
     <section class="hero-card">
       <div class="hero-top">
@@ -254,24 +302,22 @@ function renderTodayView(container) {
     }
   `;
 
-  container.querySelector('#goTargetSettings')?.addEventListener('click', () => switchTab('settings'));
-  container.querySelector('#openPomodoroBtn')?.addEventListener('click', () => openPomodoroModal());
-  container.querySelector('#startReviewBtn')?.addEventListener('click', () => {
+  subMount.querySelector('#startReviewBtn')?.addEventListener('click', () => {
     if (queue.length > 0) startReviewSession(queue, { timed: state.pushMode === 'timed' });
   });
-  container.querySelector('#heroPrintBtn')?.addEventListener('click', () => {
+  subMount.querySelector('#heroPrintBtn')?.addEventListener('click', () => {
     openPrintablePaperModal(queue, `奶蛙考研 · ${currentModeObj.label}专项卷`);
   });
-  container.querySelector('#emptyCaptureBtn')?.addEventListener('click', () => openCaptureModal());
+  subMount.querySelector('#emptyCaptureBtn')?.addEventListener('click', () => openCaptureModal());
 
-  container.querySelectorAll('#modePills .mode-pill').forEach((btn) => {
+  subMount.querySelectorAll('#modePills .mode-pill').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.pushMode = btn.dataset.mode;
       renderCurrentView();
     });
   });
 
-  bindMistakeRowEvents(container);
+  bindMistakeRowEvents(subMount);
 }
 
 /* ==================== 2. 极简错题本视图 ==================== */
@@ -1081,6 +1127,7 @@ function openCaptureModal(editingItem = null) {
               <div class="editor-toolbar">
                 <button type="button" class="tool-btn" id="toolCropBtn" title="拖拽框选裁剪出单道错题"><span class="icon-slot" data-icon="crop"></span><span>裁剪单题</span></button>
                 <button type="button" class="tool-btn active" id="toolConfirmCropBtn" hidden><span class="icon-slot" data-icon="check"></span><span>确认裁剪</span></button>
+                <button type="button" class="tool-btn" id="toolRemoveInkBtn" title="一键去除红笔/蓝笔手写订正，保留黑色题干"><span class="icon-slot" data-icon="sparkles"></span><span>去红蓝笔</span></button>
                 <button type="button" class="tool-btn" id="toolBrushBtn"><span class="icon-slot" data-icon="eraser"></span><span>涂白答案</span></button>
                 <input type="range" id="brushSizeRange" min="12" max="64" value="28" style="width: 68px; display: none;" />
                 <button type="button" class="tool-btn" id="toolEnhanceBtn"><span class="icon-slot" data-icon="wand"></span><span>扫描增强</span></button>
@@ -1194,7 +1241,9 @@ function openCaptureModal(editingItem = null) {
     uploadZone.hidden = true;
     editorWrap.hidden = false;
     await editorCtrl.loadDataUrl(questionDataUrl);
-    showToast('照片已载入，可涂白原手写答案');
+    // 拍完/选图后自动弹出 8 点裁剪框，省一步点击
+    editorCtrl.startCrop();
+    showToast('已自动弹出裁剪框：微调四边后点「确认裁剪」，不需裁剪可直接保存');
   }
 
   overlay.querySelector('#cameraInput').addEventListener('change', (e) => handleQuestionFile(e.target.files?.[0]));
@@ -1297,6 +1346,12 @@ function openCaptureModal(editingItem = null) {
     brushSizeRange.style.display = next ? 'inline-block' : 'none';
   });
   brushSizeRange.addEventListener('input', (e) => editorCtrl.setBrushSize(e.target.value));
+  overlay.querySelector('#toolRemoveInkBtn').addEventListener('click', () => {
+    editorCtrl.removeColorInk();
+    triggerHaptic('light');
+    showToast('已一键去除红蓝手写笔迹（可随时撤销）');
+  });
+
   overlay.querySelector('#toolEnhanceBtn').addEventListener('click', () => {
     editorCtrl.enhanceDocument();
     showToast('已应用试卷去灰增强');
@@ -1531,6 +1586,7 @@ function startReviewSession(queue, { timed = false } = {}) {
     perQuestionLimitSec: 180,
     questionStartAt: Date.now(),
     startedAt: Date.now(),
+    undoStack: [],
     stats: { again: 0, hard: 0, good: 0, easy: 0, masteredNow: 0 }
   };
   renderReviewOverlay();
@@ -1592,13 +1648,18 @@ function renderReviewOverlay() {
   overlay.innerHTML = `
     <div class="review-fullscreen">
       <header class="review-topbar">
-        <button class="btn-icon" id="exitReviewBtn"><span class="icon-slot" data-icon="arrowLeft"></span></button>
+        <button class="btn-icon" id="exitReviewBtn" title="退出"><span class="icon-slot" data-icon="arrowLeft"></span></button>
         <div class="review-progress-track"><div class="review-progress-fill" style="width:${pct}%"></div></div>
         <span class="timer-badge" id="reviewTimerBadge">
           <span class="icon-slot" data-icon="clock" style="width:14px;height:14px;"></span>
           <span id="reviewTimerText">${s.timed ? formatSec(s.perQuestionLimitSec) : '00:00'}</span>
         </span>
         <span class="review-counter">${s.index + 1}/${s.queue.length}</span>
+        ${
+          s.undoStack.length > 0
+            ? `<button class="btn-icon" id="reviewUndoBtn" title="撤销上一题评分" style="color:var(--primary);"><span class="icon-slot" data-icon="undo"></span></button>`
+            : ''
+        }
         <button class="btn-icon" id="openScratchpadBtn" title="草稿纸"><span class="icon-slot" data-icon="pen"></span></button>
         <button class="btn-icon" id="reviewStarBtn" style="color:${item.starred ? '#F59E0B' : ''}">
           <span class="icon-slot" data-icon="${item.starred ? 'starFilled' : 'star'}"></span>
@@ -1648,6 +1709,10 @@ function renderReviewOverlay() {
                     ${(item.errorTags || []).length > 0 ? `<div class="tag-row" style="margin-bottom:10px;">${item.errorTags.map((t) => `<span class="tag tag-danger">${esc(t)}</span>`).join('')}</div>` : ''}
                     ${item.answerImage ? `<div class="review-img-frame" id="reviewAnswerImg" style="margin-bottom:10px;"><img src="${item.answerImage}" alt="解析图" /></div>` : ''}
                     <div class="review-text-block" style="margin-top:0;">${esc(item.answerText || '暂未录入文字解析，可点击右上角「✨ AI 补全解析」一键生成。')}</div>
+                    <div style="display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:1px dashed var(--border);">
+                      <input class="form-input" id="quickReflectInput" placeholder="重刷又卡壳了？随手记一句避坑反思..." style="padding:8px 11px;font-size:13px;" />
+                      <button class="btn btn-secondary" id="quickReflectBtn" style="padding:8px 13px;font-size:13px;white-space:nowrap;">追加</button>
+                    </div>
                   </div>`
                 : ''
             }
@@ -1807,6 +1872,52 @@ function renderReviewOverlay() {
       renderReviewOverlay();
     });
   });
+
+  // 刷题现场随手追加反思笔记
+  const doAppendReflect = async () => {
+    const input = overlay.querySelector('#quickReflectInput');
+    const note = (input?.value || '').trim();
+    if (!note) return;
+    const now = new Date();
+    const dateTag = `${now.getMonth() + 1}/${now.getDate()}`;
+    const line = `[${dateTag} 反思] ${note}`;
+    const latest = (await db.getMistake(item.id)) || item;
+    latest.answerText = latest.answerText ? `${latest.answerText}\n${line}` : line;
+    item.answerText = latest.answerText;
+    await db.saveMistake(latest);
+    triggerHaptic('light');
+    showToast('已追加到本题解析笔记');
+    renderReviewOverlay();
+  };
+  overlay.querySelector('#quickReflectBtn')?.addEventListener('click', doAppendReflect);
+  overlay.querySelector('#quickReflectInput')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') doAppendReflect();
+  });
+
+  // 防手滑：撤销上一题评分（完整回滚数据库与刷题队列）
+  overlay.querySelector('#reviewUndoBtn')?.addEventListener('click', async () => {
+    if (s.undoStack.length === 0) return;
+    const last = s.undoStack.pop();
+    await db.saveMistake(last.prevMistake);
+    if (last.reviewLogId) {
+      await db.deleteReviewLog(last.reviewLogId);
+    }
+    if (last.wasAppended) {
+      s.queue.pop();
+    }
+    s.stats[last.rating] = Math.max(0, (s.stats[last.rating] || 1) - 1);
+    if (last.masteredIncremented) {
+      s.stats.masteredNow = Math.max(0, s.stats.masteredNow - 1);
+    }
+    s.index = last.prevIndex;
+    s.queue[s.index] = { ...last.prevMistake };
+    s.revealed = true;
+    s.hintShown = false;
+    s.questionStartAt = Date.now();
+    triggerHaptic('light');
+    showToast('已撤销上一题评分，请重新选择');
+    renderReviewOverlay();
+  });
   overlay.querySelector('#showHintBtn')?.addEventListener('click', () => {
     s.hintShown = true;
     renderReviewOverlay();
@@ -1820,6 +1931,7 @@ function renderReviewOverlay() {
     btn.addEventListener('click', async () => {
       const rating = btn.dataset.rate;
       const latest = (await db.getMistake(item.id)) || item;
+      const prevMistake = { ...latest };
       const next = calculateNextSchedule(latest, rating, state.settings.strategy);
       const updated = {
         ...latest,
@@ -1832,21 +1944,34 @@ function renderReviewOverlay() {
         lastReviewedAt: Date.now(),
         reviewCount: (latest.reviewCount || 0) + 1
       };
+      const logId = `rev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       await db.saveMistake(updated);
       await db.addReviewLog({
-        id: `rev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        id: logId,
         mistakeId: item.id,
         rating,
         dateKey: getDateKey(),
         timestamp: Date.now()
       });
 
+      const wasAppended = rating === 'again';
+      const masteredIncremented = updated.status === 'mastered' && latest.status !== 'mastered';
+
+      s.undoStack.push({
+        prevMistake,
+        reviewLogId: logId,
+        prevIndex: s.index,
+        rating,
+        wasAppended,
+        masteredIncremented
+      });
+
       s.stats[rating] += 1;
-      if (rating === 'again') {
+      if (wasAppended) {
         s.queue.push({ ...updated });
         triggerHaptic('warning');
         showToast('已排入本轮末尾再刷一次');
-      } else if (updated.status === 'mastered' && latest.status !== 'mastered') {
+      } else if (masteredIncremented) {
         s.stats.masteredNow += 1;
         triggerHaptic('success');
         showToast('成功斩题！🐸✨');
@@ -2123,6 +2248,14 @@ async function bootstrap() {
     await reloadData();
   }
 
+  // 首次升级自动注入 12 张考研高频记忆闪卡（老用户覆盖安装也会自动获得）
+  if (!state.settings.initializedFlashcards && state.flashcards.length === 0) {
+    for (const c of createSampleFlashcards()) await db.saveFlashcard(c);
+    state.settings.initializedFlashcards = true;
+    await db.saveSettings(state.settings);
+    await reloadData();
+  }
+
   document.querySelectorAll('.nav-item, .bottom-nav-item').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
@@ -2165,11 +2298,12 @@ async function bootstrap() {
       extraModal.remove();
       return true;
     }
-    // 3. 关闭拍题/详情弹窗或退出沉浸刷题
+    // 3. 关闭拍题/详情弹窗或退出沉浸刷题/背卡
     const overlay = document.getElementById('overlayRoot');
     if (overlay && overlay.innerHTML.trim() !== '') {
       clearReviewTimer();
       state.session = null;
+      state.fcSession = null;
       overlay.innerHTML = '';
       reloadData().then(() => renderCurrentView());
       return true;

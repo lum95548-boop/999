@@ -651,6 +651,187 @@ img { max-width: 100%; display: block; }
 .more-fields summary::-webkit-details-marker { display: none; }
 .more-fields[open] summary { margin-bottom: 12px; color: var(--primary); }
 
+/* ==================== 首页分段切换 & 记忆闪卡 ==================== */
+.home-segment {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 5px;
+  border-radius: var(--radius-full);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+.home-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: var(--radius-full);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  transition: all 0.18s ease;
+}
+.home-seg-btn.active {
+  background: var(--surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-xs);
+}
+.seg-count {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.deck-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.deck-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+.deck-card.active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-soft);
+}
+.deck-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.deck-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.deck-due {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+/* 3D 翻卡舞台 */
+.fc-stage {
+  perspective: 1200px;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  min-height: 360px;
+  cursor: pointer;
+}
+.fc-card-3d {
+  position: relative;
+  width: 100%;
+  min-height: 360px;
+  transform-style: preserve-3d;
+  transition: transform 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.fc-card-3d.flipped {
+  transform: rotateY(180deg);
+}
+.fc-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  padding: 24px 22px;
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.fc-face-back {
+  transform: rotateY(180deg);
+  border-color: rgba(16, 185, 129, 0.45);
+}
+.fc-face-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-bottom: 14px;
+}
+.fc-front-text {
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  color: var(--text-primary);
+  margin: auto 0;
+  text-align: left;
+}
+.fc-back-text {
+  font-size: 16px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  color: var(--text-primary);
+}
+.fc-tip-box {
+  margin-top: 14px;
+  padding: 10px 13px;
+  border-radius: var(--radius-md);
+  background: var(--amber-soft);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.fc-flip-hint {
+  margin-top: auto;
+  padding-top: 16px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* {{挖空}} 关键词高亮 */
+.cloze-blank {
+  display: inline-block;
+  padding: 0 10px;
+  margin: 0 2px;
+  border-radius: 6px;
+  background: var(--primary-soft);
+  border: 1px dashed var(--primary);
+  color: var(--primary);
+  font-weight: 700;
+  font-size: 0.92em;
+}
+.cloze-revealed {
+  display: inline-block;
+  padding: 0 6px;
+  margin: 0 1px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.2);
+  color: #B45309;
+  font-weight: 700;
+}
+[data-theme="dark"] .cloze-revealed {
+  background: rgba(245, 158, 11, 0.25);
+  color: #FCD34D;
+}
+
 /* 统计图表 */
 .mini-stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 16px; }
 .mini-stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; }
